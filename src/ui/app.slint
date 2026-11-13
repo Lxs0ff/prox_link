@@ -1,0 +1,27 @@
+import { Button, LineEdit, VerticalBox, HorizontalBox, ListView, ComboBox } from "std-widgets.slint";
+
+// 1. Custom struct passed from Rust to UI
+export struct playerInfo {
+    name: string,
+    is_speaking: bool,
+    distance_meters: int,
+}
+
+export component AppWindow inherits Window {
+    title: "ProxLink";
+    width: 480px;
+    height: 300px;
+    background: #18181b;
+    in-out property <bool> in-room: false;
+    maximized: false;
+    no-frame: false;
+    in-out property <string> selected-game: "Assetto Corsa";
+    in-out property <string> room-code: "";
+    in-out property <[playerInfo]> players: [];
+
+    // 3. Events sent from UI buttons to Rust
+    callback create-room-clicked(string);
+    callback join-room-clicked(string, string);
+    callback generate-new-invite();
+    callback leave-room-clicked();
+}
