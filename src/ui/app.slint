@@ -13,15 +13,50 @@ export component AppWindow inherits Window {
     height: 300px;
     background: #18181b;
     in-out property <bool> in-room: false;
+    always-on-top: true;
     maximized: false;
     no-frame: false;
     in-out property <string> selected-game: "Assetto Corsa";
     in-out property <string> room-code: "";
     in-out property <[playerInfo]> players: [];
-
-    // 3. Events sent from UI buttons to Rust
+    in-out property <string> position_text: "NO POSITION DETECTED";
     callback create-room-clicked(string);
     callback join-room-clicked(string, string);
     callback generate-new-invite();
     callback leave-room-clicked();
+
+    Rectangle {
+        background: #151515;
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+        padding: 12px;
+
+        Text {
+            text: position_text;
+        }
+
+        Button {
+            text: "Create room";
+            clicked => {
+                root.create-room-clicked(root.selected-game);
+            }
+        }
+
+        Button {
+            text: "Join room";
+            clicked => {
+                root.join-room-clicked(root.selected-game, root.room-code);
+            }
+        }
+
+        Button {
+            text: "Leave room";
+            clicked => {
+                root.leave-room-clicked();
+            }
+        }
+    }
+
 }

@@ -110,6 +110,10 @@ pub fn check_beamng_bridge() -> Result<(), BridgeError> {
     let beamng_dir = find_beamng().ok_or(BridgeError::MissingApp)?;
 
     let bridge_dir = beamng_mods_dir()?;
+
+    if fs::read(&bridge_dir.join("ProxLink.zip")).map(|b| b == BEAMNG_ZIP).unwrap_or(false) {
+        return Ok(());
+    }
     fs::write(bridge_dir.join("ProxLink.zip"), BEAMNG_ZIP)?;
 
     println!("{}",beamng_dir.into_string().expect("yup"));

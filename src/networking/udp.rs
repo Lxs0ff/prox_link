@@ -20,7 +20,7 @@ impl UdpBridge {
         let mut rlen: Option<usize> = None;
         let mut buf = [0u8; 512];
         while let Ok((len, _)) = self.socket.recv_from(&mut buf) { 
-            println!("Received {} bytes", len);
+            //println!("Received {} bytes", len);
             rlen = Some(len); 
         }
         if let Some(len) = rlen {
