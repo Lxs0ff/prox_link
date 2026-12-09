@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
 cpal = "0.17"
+crypto = "0.5.1"
 opus-rs = "0.1.42"
 rubato = "0.16"
 sha2 = "0.11.1"
@@ -18,6 +19,7 @@ windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_System_Memory",
 ] }
+async-trait = "0.1"
 
 [build-dependencies]
 slint-build = "1.18.1"
