@@ -13,7 +13,7 @@ local timer = 0
 local interval = 1 / SEND_RATE_HZ
 local packetsSent = 0
 local sectime = 0
-local error = nil
+local lastError = nil
 
 local function buildRoomString()
   local mapId = ac.getTrackFullID() or ac.getTrackID() or 'unknown'
@@ -67,7 +67,7 @@ function script.update(dt)
   if ok then
     packetsSent = packetsSent + 1
   elseif err then
-    error = tostring(err)
+    lastError = tostring(err)
   end
 
 end
