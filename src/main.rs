@@ -35,7 +35,7 @@ fn main()  {
             loop {
                 bridge.read();
                 if let Some(info) = &bridge.last_pos {
-                    println!("{:#?}",info.)
+                    println!("{:#?}",info)
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
