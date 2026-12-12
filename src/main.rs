@@ -1,7 +1,7 @@
 use networking::udp;
 use slint::ToSharedString;
 use slint::{ComponentHandle,Model,VecModel};
-use clipboard_win::{set_clipboard,Unicode};
+use clipboard_win::{set_clipboard};
 use tokio::time::Instant;
 
 slint::include_modules!();
@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use rand::random;
 use crate::telemetry::PlayerPosition;
+use crate::networking::signaling::signal;
 
 #[derive(Default)]
 pub struct AppState {
@@ -36,6 +37,10 @@ fn main()  {
     .renderer_name("software".into())
     .select()
     .expect("backend selection failed");
+
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .expect("Failed to install Rustls crypto provider");
 
     let ui = AppWindow::new().expect("App window creation error!");
     //let ui_weak = ui.as_weak();
@@ -93,7 +98,9 @@ fn main()  {
                             Ok(json) => {
                                 let room_code = json["RoomID"].as_str().unwrap_or_default().to_owned();
                                 let room_code_copy = room_code.clone();
+                                let room_code_copy_race = room_code.clone();
                                 let token = json["OwnerToken"].as_str().unwrap_or_default().to_owned();
+                                let token_copy = token.clone();
                                 let ui_weak_exp = ui_weaker.clone();
                                 println!("Room Code -> {}",room_code);
                                 println!("Owner Token -> {}",token);
@@ -107,19 +114,34 @@ fn main()  {
                                     }
                                 });
                                 let istate = Arc::clone(&rqstate);
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(Duration::from_mins(9)).await;
-                                    istate.write().unwrap().invite_exp = None;
-                                    istate.write().unwrap().room_code = None;
-                                    istate.write().unwrap().token = None;
-                                    let _ = slint::invoke_from_event_loop(move || {
-                                        if let Some(ui) = ui_weak_exp.upgrade() {
-                                            ui.set_room_code("EXPIRED".into());
-                                            ui.set_invite_exp_txt("EXPIRED".into());
-                                            ui.set_show_new_invite(true);
-                                        }
-                                    });
-                                });
+                                tokio::select! {
+                                    _ = signal(room_code_copy_race, Some(token_copy)) => {
+                                        istate.write().unwrap().invite_exp = None;
+                                        istate.write().unwrap().room_code = None;
+                                        istate.write().unwrap().token = None;
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(ui) = ui_weak_exp.upgrade() {
+                                                ui.set_room_code("EXPIRED".into());
+                                                ui.set_invite_exp_txt("EXPIRED".into());
+                                                ui.set_show_new_invite(true);
+                                            }
+                                        });
+                                        println!("Room code was taken!");
+                                    },
+                                    _ = tokio::time::sleep(Duration::from_mins(9)) => {
+                                        istate.write().unwrap().invite_exp = None;
+                                        istate.write().unwrap().room_code = None;
+                                        istate.write().unwrap().token = None;
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(ui) = ui_weak_exp.upgrade() {
+                                                ui.set_room_code("EXPIRED".into());
+                                                ui.set_invite_exp_txt("EXPIRED".into());
+                                                ui.set_show_new_invite(true);
+                                            }
+                                        });
+                                        println!("Room code expired...");
+                                    }
+                                };
                             },
                             Err(error) => eprintln!("Failed to parse JSON: {error}"),
                         },
@@ -166,7 +188,9 @@ fn main()  {
                             Ok(json) => {
                                 let room_code = json["RoomID"].as_str().unwrap_or_default().to_owned();
                                 let room_code_copy = room_code.clone();
+                                let room_code_copy_race = room_code.clone();
                                 let token = json["OwnerToken"].as_str().unwrap_or_default().to_owned();
+                                let token_copy = json["OwnerToken"].as_str().unwrap_or_default().to_owned();
                                 let ui_weak_exp = ui_weaker.clone();
                                 println!("Room Code -> {}",room_code);
                                 println!("Owner Token -> {}",token);
@@ -180,19 +204,34 @@ fn main()  {
                                     }
                                 });
                                 let istate = Arc::clone(&rqstate);
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(Duration::from_mins(9)).await;
-                                    istate.write().unwrap().invite_exp = None;
-                                    istate.write().unwrap().room_code = None;
-                                    istate.write().unwrap().token = None;
-                                    let _ = slint::invoke_from_event_loop(move || {
-                                        if let Some(ui) = ui_weak_exp.upgrade() {
-                                            ui.set_room_code("EXPIRED".into());
-                                            ui.set_invite_exp_txt("EXPIRED".into());
-                                            ui.set_show_new_invite(true);
-                                        }
-                                    });
-                                });
+                                tokio::select! {
+                                    _ = signal(room_code_copy_race, Some(token_copy)) => {
+                                        istate.write().unwrap().invite_exp = None;
+                                        istate.write().unwrap().room_code = None;
+                                        istate.write().unwrap().token = None;
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(ui) = ui_weak_exp.upgrade() {
+                                                ui.set_room_code("EXPIRED".into());
+                                                ui.set_invite_exp_txt("EXPIRED".into());
+                                                ui.set_show_new_invite(true);
+                                            }
+                                        });
+                                        println!("Room code was taken!");
+                                    },
+                                    _ = tokio::time::sleep(Duration::from_mins(9)) => {
+                                        istate.write().unwrap().invite_exp = None;
+                                        istate.write().unwrap().room_code = None;
+                                        istate.write().unwrap().token = None;
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(ui) = ui_weak_exp.upgrade() {
+                                                ui.set_room_code("EXPIRED".into());
+                                                ui.set_invite_exp_txt("EXPIRED".into());
+                                                ui.set_show_new_invite(true);
+                                            }
+                                        });
+                                        println!("Room code expired...");
+                                    }
+                                };
                             },
                             Err(error) => eprintln!("Failed to parse JSON: {error}"),
                         },
@@ -246,34 +285,61 @@ fn main()  {
             let ui_weak = ui_weak.clone();
             let game_name = game.to_string();
 
-            handle.spawn_blocking(move || {
-                    match game_name.as_str() {
-                        "Assetto Corsa" => telemetry::assetto::update_loop(state, ui_weak, rx),
-                        "BeamNG" => telemetry::beamng::update_loop(state, ui_weak, rx),
-                        _ => eprintln!("Error starting game bridge"),
+            let code_copy = code.clone();
+            
+            handle.spawn(async move {
+                match signal(code_copy.to_string(),None).await {
+                    Ok(()) => {
+                        println!("Signaling successful");
+                        match game_name.as_str() {
+                            "Assetto Corsa" => telemetry::assetto::update_loop(state, ui_weak, rx),
+                            "BeamNG" => telemetry::beamng::update_loop(state, ui_weak, rx),
+                            _ => eprintln!("Error starting game bridge"),
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("An error happened while signaling...");
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_weak.upgrade() {
+                                ui.invoke_leave_room_clicked();
+                            }
+                        });
                     }
                 }
-            );
+            });
 
             println!("Joined {game} with room code -> {code}");
         }
     });
 
     ui.on_leave_room_clicked({
+
         let players = players.clone();
+        let ui_weak = ui.as_weak();
         let state = Arc::clone(&app_state);
 
-        state.write().unwrap().invite_exp = None;
-        state.write().unwrap().room_code = None;
-        state.write().unwrap().token = None;
-
-        ui.set_invite_exp_txt("".to_shared_string());
-        ui.set_room_code("".to_shared_string());
         move || {
+            let ui_weaker = ui_weak.clone();
             if let Some(tx) = stop_tx_for_leave.lock().unwrap().take() {
                 let _ = tx.send(());
             }
+
             players.clear();
+
+            state.write().unwrap().invite_exp = None;
+            state.write().unwrap().room_code = None;
+            state.write().unwrap().token = None;
+
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weaker.upgrade() {
+                    ui.set_invite_exp_txt("".to_shared_string());
+                    ui.set_room_code("".to_shared_string());
+                    ui.set_conn_page_vis(false);
+                    ui.set_main_page_vis(true);
+                    ui.set_last_page("m".to_shared_string());
+                }
+            });
+
             println!("Left room ...")
         }
     });

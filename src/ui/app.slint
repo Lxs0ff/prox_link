@@ -16,6 +16,9 @@ export component AppWindow inherits Window {
     in-out property <bool> in-room: false;
     in-out property <bool> is-host: false;
     in-out property <bool> show-new-invite: false;
+    in-out property <bool> main-page-vis: true;
+    in-out property <bool> conn-page-vis: false;
+    in-out property <bool> sett-page-vis: false;
     always-on-top: true;
     in-out property <string> selected-game: "Assetto Corsa";
     in-out property <string> room-code: "";
@@ -44,6 +47,8 @@ export component AppWindow inherits Window {
         padding: 24px;
         alignment: center;
 
+        visible <=> root.main-page-vis;
+
         Text {
             text: root.title;        
             font-size: 75px;
@@ -66,8 +71,8 @@ export component AppWindow inherits Window {
         Button {
             text: "Create room";
             clicked => {
-                ConnectedPage.visible = true;
-                MainPage.visible = false;
+                root.conn-page-vis = true;
+                root.main-page-vis = false;
                 root.is-host = true;
                 root.last-page = "c";
                 root.create-room-clicked(root.selected-game);
@@ -86,25 +91,26 @@ export component AppWindow inherits Window {
         Button {
             text: "Join room";
             clicked => {
-                ConnectedPage.visible = true;
-                MainPage.visible = false;
+                root.conn-page-vis = true;
+                root.main-page-vis = false;
                 root.last-page = "c";
                 root.join-room-clicked(root.selected-game, root.room-code);
+                RoomEntry.clear-selection();
             }
         }
 
         Button {
             text: "Settings";
             clicked => {
-                SettingsPage.visible = true;
-                ConnectedPage.visible = false;
-                MainPage.visible = false;
+                root.sett-page-vis = true;
+                root.conn-page-vis = false;
+                root.main-page-vis = false;
             }
         }
     }
 
     ConnectedPage := VerticalLayout {
-        visible: false;
+        visible <=> root.conn-page-vis;
         spacing: 8px;
         padding: 12px;
 
@@ -167,17 +173,17 @@ export component AppWindow inherits Window {
         Button {
             text: "Settings";
             clicked => {
-                SettingsPage.visible = true;
-                ConnectedPage.visible = false;
-                MainPage.visible = false;
+                root.sett-page-vis = true;
+                root.conn-page-vis = false;
+                root.main-page-vis = false;
             }
         }
 
         Button {
             text: "Leave room";
             clicked => {
-                ConnectedPage.visible = false;
-                MainPage.visible = true;
+                root.conn-page-vis = false;
+                root.main-page-vis = true;
                 root.is-host = false;
                 root.last-page = "m";
                 root.leave-room-clicked();
@@ -190,7 +196,7 @@ export component AppWindow inherits Window {
         padding: 24px;
         alignment: center;
 
-        visible: false;
+        visible <=> root.sett-page-vis;
 
         Text {
             text: "Settings";        
@@ -206,13 +212,13 @@ export component AppWindow inherits Window {
             text: "Back";
             clicked => {
                 if root.last-page == "m" {
-                    MainPage.visible = true;
-                    ConnectedPage.visible = false;
-                    SettingsPage.visible = false;
+                    root.main-page-vis = true;
+                    root.sett-page-vis = false;
+                    root.conn-page-vis = false;
                 } else if root.last-page == "c" {
-                    ConnectedPage.visible = true;
-                    MainPage.visible = false;
-                    SettingsPage.visible = false;
+                    root.conn-page-vis = true;
+                    root.sett-page-vis = false;
+                    root.main-page-vis = false;
                 }
             }
         }
