@@ -11,12 +11,16 @@ export struct playerInfo {
 export component AppWindow inherits Window {
     title: "ProxLink";
     width: 480px;
-    height: 400px;
+    height: 500px;
     background: #18181b;
     in-out property <bool> in-room: false;
-    //always-on-top: true;
+    in-out property <bool> is-host: false;
+    in-out property <bool> show-new-invite: false;
+    always-on-top: true;
     in-out property <string> selected-game: "Assetto Corsa";
     in-out property <string> room-code: "";
+    in-out property <string> invite-exp-txt: "";
+    in-out property <string> last-page: "m";
     in-out property <[playerInfo]> players: [];
     in-out property <string> position_text: "NO POSITION DETECTED";
     callback create-room-clicked(string);
@@ -25,6 +29,7 @@ export component AppWindow inherits Window {
     callback leave-room-clicked();
     callback add-test-player();
     callback change-selected-game(string);
+    callback copy_room_code();
 
     init => {
         root.change-selected-game(root.selected-game);
@@ -63,6 +68,8 @@ export component AppWindow inherits Window {
             clicked => {
                 ConnectedPage.visible = true;
                 MainPage.visible = false;
+                root.is-host = true;
+                root.last-page = "c";
                 root.create-room-clicked(root.selected-game);
             }
         }
@@ -81,7 +88,17 @@ export component AppWindow inherits Window {
             clicked => {
                 ConnectedPage.visible = true;
                 MainPage.visible = false;
+                root.last-page = "c";
                 root.join-room-clicked(root.selected-game, root.room-code);
+            }
+        }
+
+        Button {
+            text: "Settings";
+            clicked => {
+                SettingsPage.visible = true;
+                ConnectedPage.visible = false;
+                MainPage.visible = false;
             }
         }
     }
@@ -91,6 +108,36 @@ export component AppWindow inherits Window {
         spacing: 8px;
         padding: 12px;
 
+        if (root.is-host && !root.show-new-invite): HorizontalLayout {
+            spacing: 8px;
+
+            Text {
+                text: root.invite-exp-txt != ""
+                    ? "Room Code -> " + room-code + " (" + invite-exp-txt + ")"
+                    : "Room Code -> " + room-code;
+                font-size: 14px;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+
+            Button {
+                text: "Copy Code";
+                clicked => {
+                    root.copy_room_code();
+                }
+            }
+        }
+
+        if (root.is-host && root.show-new-invite) : Button {
+            text: "Renew Room Code";
+            clicked => {
+                root.show-new-invite = false;
+                root.room-code = "...";
+                root.invite-exp-txt = "...";
+                root.generate-new-invite();
+            }
+        }
+        
         Text {
             text: position_text;
         }
@@ -118,11 +165,55 @@ export component AppWindow inherits Window {
         }
 
         Button {
+            text: "Settings";
+            clicked => {
+                SettingsPage.visible = true;
+                ConnectedPage.visible = false;
+                MainPage.visible = false;
+            }
+        }
+
+        Button {
             text: "Leave room";
             clicked => {
                 ConnectedPage.visible = false;
                 MainPage.visible = true;
+                root.is-host = false;
+                root.last-page = "m";
                 root.leave-room-clicked();
+            }
+        }
+    }
+
+    SettingsPage := VerticalLayout {    
+        spacing: 18px;
+        padding: 24px;
+        alignment: center;
+
+        visible: false;
+
+        Text {
+            text: "Settings";        
+            font-size: 75px;
+            font-weight: 700;
+            color: #f2f4f8;
+            horizontal-alignment: center;
+        }
+
+        Rectangle { height: 1px; background: #808080; }
+
+        Button {
+            text: "Back";
+            clicked => {
+                if root.last-page == "m" {
+                    MainPage.visible = true;
+                    ConnectedPage.visible = false;
+                    SettingsPage.visible = false;
+                } else if root.last-page == "c" {
+                    ConnectedPage.visible = true;
+                    MainPage.visible = false;
+                    SettingsPage.visible = false;
+                }
             }
         }
     }

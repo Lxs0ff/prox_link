@@ -1,12 +1,11 @@
 use networking::udp;
-use networking::rtc;
+use slint::ToSharedString;
 use slint::{ComponentHandle,Model,VecModel};
-use slint::Weak;
+use clipboard_win::{set_clipboard,Unicode};
 use tokio::time::Instant;
 
 slint::include_modules!();
 
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, RwLock};
 use std::rc::Rc;
 use std::time::Duration;
@@ -55,7 +54,6 @@ fn main()  {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     
-    
     /* 
 
     let handle = runtime.handle().clone();
@@ -86,25 +84,41 @@ fn main()  {
         let ui_weak = ui.as_weak();
 
         move |game| {
-            let rqstate = Arc::clone(&state);;
+            let rqstate = Arc::clone(&state);
+            let ui_weaker = ui_weak.clone();
             handle.spawn(async move {
                 match reqwest::get("https://0x1.lxsdev.net/create").await {
                     Ok(response) => match response.text().await {
                         Ok(body) => match serde_json::from_str::<serde_json::Value>(&body) {
                             Ok(json) => {
                                 let room_code = json["RoomID"].as_str().unwrap_or_default().to_owned();
+                                let room_code_copy = room_code.clone();
                                 let token = json["OwnerToken"].as_str().unwrap_or_default().to_owned();
+                                let ui_weak_exp = ui_weaker.clone();
                                 println!("Room Code -> {}",room_code);
                                 println!("Owner Token -> {}",token);
                                 rqstate.write().unwrap().room_code = Some(room_code);
                                 rqstate.write().unwrap().token = Some(token);
                                 rqstate.write().unwrap().invite_exp = Some(Instant::now() + Duration::from_mins(9));
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = ui_weaker.upgrade() {
+                                        ui.set_room_code(room_code_copy.to_shared_string());
+                                        ui.set_invite_exp_txt("9min 0s".to_shared_string());
+                                    }
+                                });
                                 let istate = Arc::clone(&rqstate);
                                 tokio::spawn(async move {
                                     tokio::time::sleep(Duration::from_mins(9)).await;
                                     istate.write().unwrap().invite_exp = None;
                                     istate.write().unwrap().room_code = None;
                                     istate.write().unwrap().token = None;
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = ui_weak_exp.upgrade() {
+                                            ui.set_room_code("EXPIRED".into());
+                                            ui.set_invite_exp_txt("EXPIRED".into());
+                                            ui.set_show_new_invite(true);
+                                        }
+                                    });
                                 });
                             },
                             Err(error) => eprintln!("Failed to parse JSON: {error}"),
@@ -113,6 +127,7 @@ fn main()  {
                     },
                     Err(error) => eprintln!("Request failed: {error}"),
                 }
+                // TODO: IMPLEMENT WS CONNECTION
             });
         
             if let Some(tx) = stop_tx_for_create.lock().unwrap().take() {
@@ -132,6 +147,60 @@ fn main()  {
                     "BeamNG" => telemetry::beamng::update_loop(state, ui_weak, rx),
                     _ => eprintln!("Error starting game bridge"),
                 }
+            });
+        }
+    });
+
+    ui.on_generate_new_invite({
+        let handle = runtime.handle().clone();
+        let state = Arc::clone(&app_state);
+        let ui_weak = ui.as_weak();
+        move || {
+            let rqstate = Arc::clone(&state);
+            let ui_weaker = ui_weak.clone();
+
+            handle.spawn(async move {
+                match reqwest::get("https://0x1.lxsdev.net/create").await {
+                    Ok(response) => match response.text().await {
+                        Ok(body) => match serde_json::from_str::<serde_json::Value>(&body) {
+                            Ok(json) => {
+                                let room_code = json["RoomID"].as_str().unwrap_or_default().to_owned();
+                                let room_code_copy = room_code.clone();
+                                let token = json["OwnerToken"].as_str().unwrap_or_default().to_owned();
+                                let ui_weak_exp = ui_weaker.clone();
+                                println!("Room Code -> {}",room_code);
+                                println!("Owner Token -> {}",token);
+                                rqstate.write().unwrap().room_code = Some(room_code);
+                                rqstate.write().unwrap().token = Some(token);
+                                rqstate.write().unwrap().invite_exp = Some(Instant::now() + Duration::from_mins(9));
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = ui_weaker.upgrade() {
+                                        ui.set_room_code(room_code_copy.to_shared_string());
+                                        ui.set_invite_exp_txt("9min 0s".to_shared_string());
+                                    }
+                                });
+                                let istate = Arc::clone(&rqstate);
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(Duration::from_mins(9)).await;
+                                    istate.write().unwrap().invite_exp = None;
+                                    istate.write().unwrap().room_code = None;
+                                    istate.write().unwrap().token = None;
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = ui_weak_exp.upgrade() {
+                                            ui.set_room_code("EXPIRED".into());
+                                            ui.set_invite_exp_txt("EXPIRED".into());
+                                            ui.set_show_new_invite(true);
+                                        }
+                                    });
+                                });
+                            },
+                            Err(error) => eprintln!("Failed to parse JSON: {error}"),
+                        },
+                        Err(error) => eprintln!("Failed to read response body: {error}"),
+                    },
+                    Err(error) => eprintln!("Request failed: {error}"),
+                }
+                // TODO: IMPLEMENT WS CONNECTION
             });
         }
     });
@@ -185,12 +254,21 @@ fn main()  {
                     }
                 }
             );
+
             println!("Joined {game} with room code -> {code}");
         }
     });
 
     ui.on_leave_room_clicked({
         let players = players.clone();
+        let state = Arc::clone(&app_state);
+
+        state.write().unwrap().invite_exp = None;
+        state.write().unwrap().room_code = None;
+        state.write().unwrap().token = None;
+
+        ui.set_invite_exp_txt("".to_shared_string());
+        ui.set_room_code("".to_shared_string());
         move || {
             if let Some(tx) = stop_tx_for_leave.lock().unwrap().take() {
                 let _ = tx.send(());
@@ -200,8 +278,20 @@ fn main()  {
         }
     });
 
-    ui.on_generate_new_invite(|| {
-        println!("Generate a new invite");
+    ui.on_copy_room_code({
+        let state = Arc::clone(&app_state);
+        move || {
+            let code = state
+                .read()
+                .unwrap()
+                .room_code
+                .clone()
+                .unwrap_or("".to_string());
+
+            if let Err(error) = set_clipboard(clipboard_win::formats::Unicode, code.as_str()) {
+                eprintln!("Could not copy room code: {error}");
+            }
+        }
     });
 
     let ui_weak_timer = ui.as_weak();
@@ -213,25 +303,37 @@ fn main()  {
         slint::TimerMode::Repeated,
         std::time::Duration::from_millis(50),
         move || {
-            if let (Some(ui), Some(p)) = (
-                ui_weak_timer.upgrade(),
-                state_ui.read().unwrap().latest_position.clone(),
-            ) {
-                let dst = (p.x.powi(2) + p.y.powi(2) + p.z.powi(2)).sqrt() as i32;
-                let players = players.clone();
-                for i in 0..players.row_count() {
-                    if let Some(mut player) = players.row_data(i) {
-                        player.distance_meters = dst;
-                        players.set_row_data(i, player);
+            if let Some(ui) = ui_weak_timer.upgrade() {
+                if let Some(p) = state_ui.read().unwrap().latest_position.clone() {
+                    let dst = (p.x.powi(2) + p.y.powi(2) + p.z.powi(2)).sqrt() as i32;
+                    let players = players.clone();
+                    for i in 0..players.row_count() {
+                        if let Some(mut player) = players.row_data(i) {
+                            player.distance_meters = dst;
+                            players.set_row_data(i, player);
+                        }
                     }
+
+                    ui.set_position_text(
+                        format!(
+                            "X: {:.2}\nY: {:.2}\nZ: {:.2}\nYaw: {:.2}\nPitch: {:.2}\nRoom: {}",
+                            p.x, p.y, p.z, p.yaw, p.pitch, p.room_string
+                        )
+                        .into(),
+                    );
                 }
-                ui.set_position_text(
-                    format!(
-                        "X: {:.2}\nY: {:.2}\nZ: {:.2}\nYaw: {:.2}\nPitch: {:.2}\nRoom: {}",
-                        p.x, p.y, p.z, p.yaw, p.pitch, p.room_string
-                    )
-                    .into(),
-                );
+                let exp = state_ui.read().unwrap().invite_exp;
+                if let Some(exp) = exp {
+                    let secs = exp.saturating_duration_since(Instant::now()).as_secs();
+                    ui.set_invite_exp_txt(
+                        format!(
+                            "{}min {}s",
+                            secs/60,secs%60
+                        ).into()
+                    );
+                } else {
+                    ui.set_invite_exp_txt("".to_shared_string());
+                }
             }
         },
     );

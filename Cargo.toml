@@ -24,6 +24,7 @@ futures-util = "0.3.34"
 serde_json = "1.0.157"
 rand = "0.10.5"
 reqwest = "0.13.5"
+clipboard-win = "5.5.0"
 
 [build-dependencies]
 slint-build = "1.18.1"
