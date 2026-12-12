@@ -5,6 +5,7 @@ use webrtc::peer_connection::{
     RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceServer,
     RTCPeerConnectionIceEvent, RTCSessionDescription
 };
+
 use webrtc::runtime::TokioRuntime;
 
 struct Handler {
@@ -20,7 +21,7 @@ impl PeerConnectionEventHandler for Handler {
     }
 }
 
-struct RtcManager {
+pub struct RtcManager {
     pc: Arc<dyn PeerConnection>
 }
 

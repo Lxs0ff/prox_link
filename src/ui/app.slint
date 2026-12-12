@@ -1,5 +1,6 @@
 import { Button, LineEdit, VerticalBox, HorizontalBox, ListView, ComboBox } from "std-widgets.slint";
 
+
 // 1. Custom struct passed from Rust to UI
 export struct playerInfo {
     name: string,
@@ -10,12 +11,10 @@ export struct playerInfo {
 export component AppWindow inherits Window {
     title: "ProxLink";
     width: 480px;
-    height: 300px;
+    height: 400px;
     background: #18181b;
     in-out property <bool> in-room: false;
-    always-on-top: true;
-    maximized: false;
-    no-frame: false;
+    //always-on-top: true;
     in-out property <string> selected-game: "Assetto Corsa";
     in-out property <string> room-code: "";
     in-out property <[playerInfo]> players: [];
@@ -24,12 +23,71 @@ export component AppWindow inherits Window {
     callback join-room-clicked(string, string);
     callback generate-new-invite();
     callback leave-room-clicked();
+    callback add-test-player();
+    callback change-selected-game(string);
+
+    init => {
+        root.change-selected-game(root.selected-game);
+    }
 
     Rectangle {
         background: #151515;
     }
 
-    VerticalLayout {
+    MainPage := VerticalLayout {    
+        spacing: 18px;
+        padding: 24px;
+        alignment: center;
+
+        Text {
+            text: root.title;        
+            font-size: 75px;
+            font-weight: 700;
+            color: #f2f4f8;
+            horizontal-alignment: center;
+        }
+
+        ComboBox {
+            model: ["Assetto Corsa", "BeamNG"];
+            current-value <=> root.selected-game;
+
+            selected(value) => {
+                root.change-selected-game(value);
+            }
+        }
+
+        Rectangle { height: 1px; background: #808080; }
+
+        Button {
+            text: "Create room";
+            clicked => {
+                ConnectedPage.visible = true;
+                MainPage.visible = false;
+                root.create-room-clicked(root.selected-game);
+            }
+        }
+
+        Rectangle { height: 1px; background: #808080; }
+        
+        RoomEntry := LineEdit {
+            placeholder-text: "example-code-255";
+            edited(text) => {
+                root.room-code = text;
+            }
+        }
+
+        Button {
+            text: "Join room";
+            clicked => {
+                ConnectedPage.visible = true;
+                MainPage.visible = false;
+                root.join-room-clicked(root.selected-game, root.room-code);
+            }
+        }
+    }
+
+    ConnectedPage := VerticalLayout {
+        visible: false;
         spacing: 8px;
         padding: 12px;
 
@@ -37,26 +95,35 @@ export component AppWindow inherits Window {
             text: position_text;
         }
 
-        Button {
-            text: "Create room";
-            clicked => {
-                root.create-room-clicked(root.selected-game);
+        PlayerList := ListView {
+            padding: 12px;
+            for plr in root.players : Rectangle {
+                height: 15px;
+                width: parent.width;
+                Text {
+                    x: 0;
+                    text: plr.name + " (" + plr.distance-meters + "m)";
+                    color: plr.is-speaking? #06680b:#680906;
+                }
             }
         }
 
+        Rectangle { height: 1px; background: #808080; }
+
         Button {
-            text: "Join room";
+            text: "Add test player";
             clicked => {
-                root.join-room-clicked(root.selected-game, root.room-code);
+                root.add-test-player();
             }
         }
 
         Button {
             text: "Leave room";
             clicked => {
+                ConnectedPage.visible = false;
+                MainPage.visible = true;
                 root.leave-room-clicked();
             }
         }
     }
-
 }

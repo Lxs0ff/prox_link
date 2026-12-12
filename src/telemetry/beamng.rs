@@ -4,7 +4,7 @@ use crate::SharedAppState;
 use crate::AppWindow;
 use std::sync::mpsc::Receiver;
 
-pub fn test_loop(state: SharedAppState, ui_weak: slint::Weak<AppWindow>,stop_rx: Receiver<()>) {
+pub fn update_loop(state: SharedAppState, ui_weak: slint::Weak<AppWindow>,stop_rx: Receiver<()>) {
     check_beamng_bridge().ok();
 
     let mut bridge = match udp::UdpBridge::new(58420) {

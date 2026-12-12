@@ -10,7 +10,6 @@ pub enum BridgeError {
     MissingApp,
 }
 
-// Allows `?` to automatically convert std::io::Error into BridgeError::InstallFailed
 impl From<std::io::Error> for BridgeError {
     fn from(_: std::io::Error) -> Self {
         BridgeError::InstallFailed
