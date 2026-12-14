@@ -19,6 +19,7 @@ export component AppWindow inherits Window {
     in-out property <bool> main-page-vis: true;
     in-out property <bool> conn-page-vis: false;
     in-out property <bool> sett-page-vis: false;
+    in-out property <bool> load-page-vis: false;
     always-on-top: true;
     in-out property <string> selected-game: "Assetto Corsa";
     in-out property <string> room-code: "";
@@ -32,6 +33,7 @@ export component AppWindow inherits Window {
     callback leave-room-clicked();
     callback add-test-player();
     callback change-selected-game(string);
+    callback change-username(string);
     callback copy_room_code();
 
     init => {
@@ -57,6 +59,13 @@ export component AppWindow inherits Window {
             horizontal-alignment: center;
         }
 
+        UsernameEdit := LineEdit {
+            placeholder-text: "username-here";
+            edited(text) => {
+                root.change-username(text);
+            }
+        }
+
         ComboBox {
             model: ["Assetto Corsa", "BeamNG"];
             current-value <=> root.selected-game;
@@ -71,11 +80,13 @@ export component AppWindow inherits Window {
         Button {
             text: "Create room";
             clicked => {
-                root.conn-page-vis = true;
-                root.main-page-vis = false;
-                root.is-host = true;
-                root.last-page = "c";
-                root.create-room-clicked(root.selected-game);
+                if UsernameEdit.text != "" {
+                    root.conn-page-vis = true;
+                    root.main-page-vis = false;
+                    root.is-host = true;
+                    root.last-page = "c";
+                    root.create-room-clicked(root.selected-game);
+                }
             }
         }
 
@@ -91,11 +102,17 @@ export component AppWindow inherits Window {
         Button {
             text: "Join room";
             clicked => {
-                root.conn-page-vis = true;
-                root.main-page-vis = false;
-                root.last-page = "c";
-                root.join-room-clicked(root.selected-game, root.room-code);
-                RoomEntry.text = "";
+                if UsernameEdit.text != "" {
+                    root.load-page-vis = true;
+                    root.main-page-vis = false;
+                    root.join-room-clicked(root.selected-game, root.room-code);
+                    RoomEntry.text = "";
+                    /*
+                    root.conn-page-vis = true;
+                    root.main-page-vis = false;
+                    root.last-page = "c";
+                    */
+                }
             }
         }
 
@@ -106,6 +123,21 @@ export component AppWindow inherits Window {
                 root.conn-page-vis = false;
                 root.main-page-vis = false;
             }
+        }
+    }
+
+    LoadPage := VerticalLayout {    
+        spacing: 18px;
+        padding: 24px;
+        alignment: center;
+        visible <=> root.load-page-vis;
+
+        Text {
+            text: "Connecting ...";        
+            font-size: 50px;
+            font-weight: 700;
+            color: #f2f4f8;
+            horizontal-alignment: center;
         }
     }
 
@@ -163,7 +195,7 @@ export component AppWindow inherits Window {
 
         Rectangle { height: 1px; background: #808080; }
 
-        Button {
+        if is-host: Button {
             text: "Add test player";
             clicked => {
                 root.add-test-player();

@@ -11,7 +11,13 @@ pub fn update_loop(state: SharedAppState, ui_weak: slint::Weak<AppWindow>,stop_r
         Ok(bridge) => bridge,
         Err(error) => {
             eprintln!("Failed to create UDP bridge: {error}");
-            return;
+            match udp::UdpBridge::new(58421) {
+                Ok(bridge) => bridge,
+                Err(error) => {
+                    eprintln!("Failed to create backup UDP bridge: {error}");
+                    return;
+                }
+            }
         }
     };
 
