@@ -1,10 +1,12 @@
+use futures_util::future::Shared;
 //#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use networking::udp;
-use slint::ToSharedString;
+use slint::{ToSharedString, Weak};
 use slint::{ComponentHandle,Model,VecModel};
 use clipboard_win::{set_clipboard};
 use tokio::time::Instant;
 use tokio::sync::Notify;
+use webrtc::data_channel::DataChannel;
 use webrtc::peer_connection::PeerConnection;
 use windows::Win32::System::Threading::STARTF_PREVENTPINNING;
 
@@ -39,8 +41,10 @@ pub struct AppState {
     pub invite_exp: Option<tokio::time::Instant>,
     pub ice_candidates: Option<Vec<String>>,    
     pub pcs: HashMap<String, Arc<dyn PeerConnection>>,
+    pub dcs: HashMap<String, Arc<dyn DataChannel>>,
     pub username: String,
     pub temp_gathering_flag: Arc<Notify>,
+    pub ui: Weak<AppWindow>
 }
 
 pub type SharedAppState = Arc<RwLock<AppState>>;
@@ -72,6 +76,7 @@ fn main()  {
 
     {
         let mut write = app_state.write().unwrap();
+            write.ui = ui.as_weak();
             write.game = "Assetto Corsa".to_string();
             write.connected = false;
             write.latest_position = None;
@@ -143,7 +148,6 @@ fn main()  {
                                             state.invite_exp = None;
                                             state.room_code = None;
                                             state.token = None;
-
                                             let ui_username = username.clone();
                                             let ui_weak = ui_weak_exp.clone();
                                             
@@ -348,21 +352,41 @@ fn main()  {
     });
 
     ui.on_add_test_player({
+            let handle = runtime.handle().clone();
             let state = Arc::clone(&app_state);
             let players = players.clone();
             move || {
+                let new_username = format!("Test-Player#{}", players.row_count());
+                let state_for_task = Arc::clone(&state);
+                let username_for_task = new_username.clone();
+
+                handle.spawn(async move {
+                    let dcs = {
+                        let state = state_for_task.read().unwrap();
+                        state
+                            .plr_list
+                            .iter()
+                            .filter_map(|p| state.dcs.get(&p.username).cloned())
+                            .collect::<Vec<_>>()
+                    };
+
+                    let message = format!("/newplr {}", username_for_task);
+                    for dc in dcs {
+                        let _ = dc.send_text(&message).await;
+                    }
+                });
                 {
                     let mut state = state.write().unwrap();
                     let idx = state.plr_list.len();
                     state.plr_list.push(
                         Player { 
-                            username: format!("Test-Player#{}",players.row_count()).into(),
+                            username: new_username.to_string().into(),
                             listidx: idx
                         }
                     );
                 }
                 players.push(playerInfo {
-                        name: format!("Test-Player#{}",players.row_count()).into(),
+                        name: new_username.into(),
                         is_speaking: random::<bool>(),
                         distance_meters: 0,
                     }
@@ -408,6 +432,7 @@ fn main()  {
                             let mut state = state.write().unwrap();
                             state.plr_list.clear();
 
+                            /*
                             let ui_username = username.clone();
                             let ui_weak = ui_weak.clone();
                             
@@ -429,6 +454,7 @@ fn main()  {
                                     listidx: idx
                                 }
                             );
+                            */
                         }
 
                         let ui_weak = ui_weak.clone();
@@ -478,9 +504,14 @@ fn main()  {
 
             players.clear();
 
-            state.write().unwrap().invite_exp = None;
-            state.write().unwrap().room_code = None;
-            state.write().unwrap().token = None;
+            {
+                let mut state = state.write().unwrap();
+                state.invite_exp = None;
+                state.room_code = None;
+                state.token = None;
+                state.connected = false;
+            }
+            
 
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weaker.upgrade() {
