@@ -8,6 +8,7 @@ use tokio::time::Instant;
 use tokio::sync::Notify;
 use webrtc::data_channel::DataChannel;
 use webrtc::peer_connection::PeerConnection;
+use windows::Win32::Foundation::STATUS_TRANSACTION_INTEGRITY_VIOLATED;
 use windows::Win32::System::Threading::STARTF_PREVENTPINNING;
 
 slint::include_modules!();
@@ -23,6 +24,10 @@ use crate::networking::signaling::{self, signal};
 pub struct Player {
     pub username: String,
     pub listidx: usize,
+    pub distance: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roomhash: Option<[u8; 32]>,
 }
 
 enum InviteEnd {
@@ -35,7 +40,7 @@ pub struct AppState {
     pub latest_position: Option<PlayerPosition>,
     pub plr_list: Vec<Player>,
     pub game: String,
-    pub connected: bool,
+    pub hosting: bool,
     pub token: Option<String>,
     pub room_code: Option<String>,
     pub invite_exp: Option<tokio::time::Instant>,
@@ -78,7 +83,7 @@ fn main()  {
         let mut write = app_state.write().unwrap();
             write.ui = ui.as_weak();
             write.game = "Assetto Corsa".to_string();
-            write.connected = false;
+            write.hosting = false;
             write.latest_position = None;
             write.room_code = None;
             write.token = None;
@@ -126,6 +131,7 @@ fn main()  {
                                 rqstate.write().unwrap().token = Some(token);
                                 rqstate.write().unwrap().invite_exp = Some(Instant::now() + Duration::from_mins(9));
                                 rqstate.write().unwrap().plr_list.clear();
+                                rqstate.write().unwrap().hosting = true;
 
                                 let _ = slint::invoke_from_event_loop(move || {
                                     if let Some(ui) = ui_weaker.upgrade() {
@@ -166,7 +172,11 @@ fn main()  {
                                             state.plr_list.push(
                                                 Player { 
                                                     username:username,
-                                                    listidx: idx
+                                                    listidx: idx,
+                                                    distance: 0.0,
+                                                    yaw:0.0,
+                                                    pitch:0.0,
+                                                    roomhash: None
                                                 }
                                             );
                                         }
@@ -181,7 +191,17 @@ fn main()  {
                                         println!("Room code was taken!");
                                     }
                                     InviteEnd::Taken(Err(error)) => {
-                                        // MAYBE DO SMTHN HERE OR NOT I DONT REALLY CARE
+                                        istate.write().unwrap().invite_exp = None;
+                                        istate.write().unwrap().room_code = None;
+                                        istate.write().unwrap().token = None;
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(ui) = ui_weak_exp.upgrade() {
+                                                ui.set_room_code("EXPIRED".into());
+                                                ui.set_invite_exp_txt("EXPIRED".into());
+                                                ui.set_show_new_invite(true);
+                                            }
+                                        });
+                                        println!("Room code expired...");
                                     }
                                     InviteEnd::Expired => {
                                         istate.write().unwrap().invite_exp = None;
@@ -292,7 +312,11 @@ fn main()  {
                                             state.plr_list.push(
                                                 Player { 
                                                     username:username,
-                                                    listidx: idx
+                                                    listidx: idx,
+                                                    distance: 0.0,
+                                                    yaw:0.0,
+                                                    pitch:0.0,
+                                                    roomhash: None
                                                 }
                                             );
                                         }
@@ -307,7 +331,17 @@ fn main()  {
                                         println!("Room code was taken!");
                                     }
                                     InviteEnd::Taken(Err(error)) => {
-                                        // MAYBE DO SMTHN HERE OR NOT I DONT REALLY CARE
+                                        istate.write().unwrap().invite_exp = None;
+                                        istate.write().unwrap().room_code = None;
+                                        istate.write().unwrap().token = None;
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(ui) = ui_weak_exp.upgrade() {
+                                                ui.set_room_code("EXPIRED".into());
+                                                ui.set_invite_exp_txt("EXPIRED".into());
+                                                ui.set_show_new_invite(true);
+                                            }
+                                        });
+                                        println!("Room code expired...");
                                     }
                                     InviteEnd::Expired => {
                                         istate.write().unwrap().invite_exp = None;
@@ -381,7 +415,11 @@ fn main()  {
                     state.plr_list.push(
                         Player { 
                             username: new_username.to_string().into(),
-                            listidx: idx
+                            listidx: idx,
+                            distance: 0.0,
+                            yaw:0.0,
+                            pitch:0.0,
+                            roomhash: None
                         }
                     );
                 }
@@ -412,6 +450,25 @@ fn main()  {
             *stop_tx_for_join.lock().unwrap() = Some(tx);
 
             let state = Arc::clone(&state);
+
+            {
+                let mut state = state.write().unwrap();
+                state.latest_position = Some(PlayerPosition {
+                    x: 600.0,
+                    y: 100.0,
+                    z: 500.0,
+                    yaw: 2.0,
+                    pitch: 0.0,
+                    room_hash: [
+                        0x7a, 0x1f, 0xc4, 0x92, 0x3b, 0xe8, 0x05, 0xd1,
+                        0x66, 0xa0, 0x2d, 0xf7, 0x81, 0x4c, 0xb3, 0x59,
+                        0xde, 0x37, 0x90, 0x0b, 0xa5, 0x62, 0x1e, 0xc8,
+                        0x43, 0xfa, 0x74, 0x16, 0x8d, 0x20, 0xbb, 0x61,
+                    ],
+                    room_string: String::new(),
+                    username:state.username.clone()
+                })
+            }
             let ui_weak = ui_weak.clone();
             let game_name = game.to_string();
 
@@ -491,12 +548,13 @@ fn main()  {
     });
 
     ui.on_leave_room_clicked({
-
+        let handle = runtime.handle().clone();
         let players = players.clone();
         let ui_weak = ui.as_weak();
         let state = Arc::clone(&app_state);
 
         move || {
+            let state_handle = state.clone();
             let ui_weaker = ui_weak.clone();
             if let Some(tx) = stop_tx_for_leave.lock().unwrap().take() {
                 let _ = tx.send(());
@@ -504,13 +562,25 @@ fn main()  {
 
             players.clear();
 
-            {
-                let mut state = state.write().unwrap();
+            let (pcs, dcs, me) = {
+                let mut state: std::sync::RwLockWriteGuard<'_, AppState> = state.write().unwrap();
+                //if let Some(t) = state.invite_task.take() { t.abort(); }
+                state.plr_list.clear();
                 state.invite_exp = None;
                 state.room_code = None;
                 state.token = None;
-                state.connected = false;
-            }
+                state.hosting = false;
+                (std::mem::take(&mut state.pcs), std::mem::take(&mut state.dcs), state.username.clone())
+            };
+
+            
+            handle.spawn(async move {
+                let msg = format!("/leaving {me}");
+                for dc in dcs.values() { let _ = dc.send_text(&msg).await; }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                for dc in dcs.values() { let _ = dc.close().await; }
+                for pc in pcs.values() { let _ = pc.close().await; }
+            });
             
 
             let _ = slint::invoke_from_event_loop(move || {
@@ -554,25 +624,21 @@ fn main()  {
         std::time::Duration::from_millis(50),
         move || {
             if let Some(ui) = ui_weak_timer.upgrade() {
-                if let Some(p) = state_ui.read().unwrap().latest_position.clone() {
-
-                    let dst = (p.x.powi(2) + p.y.powi(2) + p.z.powi(2)).sqrt() as i32;
-                    let players = players.clone();
+                let has_pos = state_ui.read().unwrap().latest_position.is_some();   
+                if has_pos {
+                    let dists: Vec<(String, i32)> = {
+                        let s = state_ui.read().unwrap();
+                        s.plr_list.iter().map(|p| (p.username.clone(), p.distance as i32)).collect()
+                    };                                                                
 
                     for i in 0..players.row_count() {
                         if let Some(mut player) = players.row_data(i) {
-                            player.distance_meters = dst;
-                            players.set_row_data(i, player);
+                            if let Some((_, d)) = dists.iter().find(|(n, _)| n.as_str() == player.name.as_str()) {
+                                player.distance_meters = *d;
+                                players.set_row_data(i, player);
+                            }
                         }
                     }
-
-                    ui.set_position_text(
-                        format!(
-                            "X: {:.2}\nY: {:.2}\nZ: {:.2}\nYaw: {:.2}\nPitch: {:.2}\nRoom: {}",
-                            p.x, p.y, p.z, p.yaw, p.pitch, p.room_string
-                        )
-                        .into(),
-                    );
                 }
                 let exp = state_ui.read().unwrap().invite_exp;
                 if let Some(exp) = exp {

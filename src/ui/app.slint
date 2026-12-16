@@ -177,9 +177,11 @@ export component AppWindow inherits Window {
             }
         }
         
+        /*
         Text {
             text: position_text;
         }
+        */
 
         PlayerList := ListView {
             padding: 12px;
@@ -220,6 +222,39 @@ export component AppWindow inherits Window {
                 root.is-host = false;
                 root.last-page = "m";
                 root.leave-room-clicked();
+            }
+        }
+    }
+
+    CodesPage := VerticalLayout {
+        spacing: 18px;
+        padding: 24px;
+        alignment: center;
+
+        visible <=> root.sett-page-vis;
+
+        Text {
+            text: "Settings";        
+            font-size: 75px;
+            font-weight: 700;
+            color: #f2f4f8;
+            horizontal-alignment: center;
+        }
+
+        Rectangle { height: 1px; background: #808080; }
+
+        Button {
+            text: "Back";
+            clicked => {
+                if root.last-page == "m" {
+                    root.main-page-vis = true;
+                    root.sett-page-vis = false;
+                    root.conn-page-vis = false;
+                } else if root.last-page == "c" {
+                    root.conn-page-vis = true;
+                    root.sett-page-vis = false;
+                    root.main-page-vis = false;
+                }
             }
         }
     }

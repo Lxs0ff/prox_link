@@ -26,6 +26,8 @@ rand = "0.10.5"
 reqwest = "0.13.5"
 clipboard-win = "5.5.0"
 rustls = { version = "0.23", features = ["ring"] }
+serde = "1.0.230"
+bytes = "1.12.2"
 
 [build-dependencies]
 slint-build = "1.18.1"

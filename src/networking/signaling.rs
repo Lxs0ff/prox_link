@@ -1,17 +1,21 @@
 use std::sync::Arc;
+use bytes::BytesMut;
 use slint::Model;
 use tokio::sync::Notify;
 use async_trait::async_trait;
+use webrtc::media_stream::MediaStreamTrack;
 use std::time::Duration;
 use webrtc::{
-    data_channel::{DataChannel, DataChannelEvent}, peer_connection::{
+    data_channel::{DataChannel, DataChannelEvent}, media_stream::track_local::static_sample::TrackLocalStaticSample, peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, 
         RTCConfigurationBuilder, RTCIceGatheringState, RTCIceServer, 
         RTCPeerConnectionIceEvent, RTCSessionDescription
     }
 };
-
 use crate::SharedAppState;
+
+type Ws = tokio_tungstenite::WebSocketStream<
+    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 use tokio_tungstenite::{connect_async,tungstenite::Message,};
 use futures_util::{SinkExt, StreamExt};
@@ -24,6 +28,7 @@ pub enum RtcErrors {
 struct IceHandler {
     app_state: SharedAppState,    
     gathering_complete: Arc<Notify>,
+    peer: String,
 }
 
 #[async_trait]
@@ -41,23 +46,79 @@ impl PeerConnectionEventHandler for IceHandler {
     }
 
     async fn on_data_channel(&self, dc: Arc<dyn DataChannel>) {
-        let host_username = {
-            let state = self.app_state.read().unwrap();
-            state.pcs.keys().next().cloned()
-        };
+        self.app_state
+            .write()
+            .unwrap()
+            .dcs
+            .insert(self.peer.clone(), Arc::clone(&dc));
+        tokio::spawn(handle_channel(dc, Arc::clone(&self.app_state),false,self.peer.clone()));
+    }
 
-        if let Some(host_username) = host_username {
-            self.app_state
-                .write()
-                .unwrap()
-                .dcs
-                .insert(host_username, Arc::clone(&dc));
+}
+
+fn remove_player(state: &SharedAppState, user: &str) -> bool {
+    let mut found = false;
+    {
+        let mut state = state.write().unwrap();
+        if let Some(i) = state.plr_list.iter().position(|p| p.username == user) {
+            state.plr_list.remove(i);
+            found = true;
         }
-        tokio::spawn(handle_channel(dc, Arc::clone(&self.app_state),false));
+    }
+
+    let ui_weak = state.read().unwrap().ui.clone();
+    let user = user.to_string();
+    let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+        let players = ui.get_players();
+        for i in 0..players.row_count() {
+            if let Some(p) = players.row_data(i) {
+                if p.name.as_str() == user {
+                    let _ = players.remove_row(i);
+                    break;
+                }
+            }
+        }
+    });
+
+    found
+}
+
+async fn broadcast(state: &SharedAppState, except: &str, msg: &str) {
+    let dcs: Vec<_> = state.read().unwrap().dcs.iter()
+        .filter(|(username, _)| username.as_str() != except)
+        .map(|(_, dc)| Arc::clone(dc))
+        .collect();
+
+    for dc in dcs {
+        let _ = dc.send_text(msg).await;
     }
 }
 
-async fn handle_channel(dc: Arc<dyn DataChannel>, state: SharedAppState, owner:bool) {
+async fn broadcast_bytes(state: &SharedAppState, except: &str, msg: BytesMut) {
+    let dcs: Vec<_> = state.read().unwrap().dcs.iter()
+        .filter(|(username, _)| username.as_str() != except)
+        .map(|(_, dc)| Arc::clone(dc))
+        .collect();
+
+    for dc in dcs {
+        let _ = dc.send(msg.clone()).await;
+    }
+}
+
+async fn peer_gone(state: &SharedAppState, user: &str) {
+    let was_known = remove_player(state, user);
+    {
+        let mut state = state.write().unwrap();
+        state.dcs.remove(user);
+        state.pcs.remove(user);
+    }
+
+    if was_known {
+        broadcast(state, user, &format!("/leaving {user}")).await;
+    }
+}
+
+async fn handle_channel(dc: Arc<dyn DataChannel>, state: SharedAppState, owner:bool, peer_username: String) {
     while let Some(event) = dc.poll().await {
         match event {
             DataChannelEvent::OnOpen => {
@@ -67,79 +128,132 @@ async fn handle_channel(dc: Arc<dyn DataChannel>, state: SharedAppState, owner:b
                 }
             }
             DataChannelEvent::OnMessage(msg) => {
-                let msg_string = String::from_utf8_lossy(&msg.data).into_owned();
-                if msg_string.starts_with("/newplr") {
-                    let user = msg_string.strip_prefix("/newplr ").unwrap().to_owned();
-                    if owner {
-                        let dcs_users: Vec<String> = {
-                            let state = state.read().unwrap();
-                            state.dcs.keys().cloned().collect()
-                        };
-                        for username in &dcs_users {
-                            println!("checking {username:?}");
-                            if username.as_str() != user {
-                                let peer_dc = {
-                                    let app = state.read().unwrap();
-                                    app.dcs.get(username).cloned()
-                                };
-                                if let Some(peer_dc) = peer_dc {
-                                    let message = format!("/newplr {user}");
-                                    if let Err(err) = peer_dc.send_text(&message).await {
-                                        eprintln!("send failed: {err}");
+                if msg.is_string {
+                    let msg_string = String::from_utf8_lossy(&msg.data).into_owned();
+                    if msg_string.starts_with("/newplr") {
+                        let user = msg_string.strip_prefix("/newplr ").unwrap().to_owned();
+                        if owner {
+                            let dcs_users: Vec<String> = {
+                                let state = state.read().unwrap();
+                                state.dcs.keys().cloned().collect()
+                            };
+                            for username in &dcs_users {
+                                println!("checking {username:?}");
+                                if username.as_str() != user {
+                                    let peer_dc = {
+                                        let app = state.read().unwrap();
+                                        app.dcs.get(username).cloned()
+                                    };
+                                    if let Some(peer_dc) = peer_dc {
+                                        let message = format!("/newplr {user}");
+                                        if let Err(err) = peer_dc.send_text(&message).await {
+                                            eprintln!("send failed: {err}");
+                                        }
                                     }
-                                    
-                                    println!(
-                                        "Forwarding new player {user} to {username}; connected peers: {:?}",
-                                        dcs_users
-                                    );
-                                    
-                                }
-                            }  else {
-                                println!("boardcasting users to {username}");
-                                for usr in &dcs_users {
-                                    if usr != username {
-                                        let peer_dc = {
-                                            let app = state.read().unwrap();
-                                            app.dcs.get(username).cloned()
-                                        };
-                                        if let Some(peer_dc) = peer_dc {
-                                            let message = format!("/newplr {usr}");
-                                            if let Err(err) = peer_dc.send_text(&message).await {
-                                                eprintln!("send failed: {err}");
+                                }  else {
+                                    println!("boardcasting users to {username}");
+                                    for usr in &dcs_users {
+                                        if usr != username {
+                                            let peer_dc = {
+                                                let app = state.read().unwrap();
+                                                app.dcs.get(username).cloned()
+                                            };
+                                            if let Some(peer_dc) = peer_dc {
+                                                let message = format!("/newplr {usr}");
+                                                if let Err(err) = peer_dc.send_text(&message).await {
+                                                    eprintln!("send failed: {err}");
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
+                        } else {
+                            let state_for_ui = Arc::clone(&state);
+                            let user_ui = user.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = state_for_ui.read().unwrap().ui.upgrade() {
+                                    let players = ui.get_players();
+                                    let _ = players.push_row(crate::playerInfo {
+                                        name: user_ui.into(),
+                                        is_speaking: false,
+                                        distance_meters: 0,
+                                    });
+                                }
+                            });
+                            let mut app = state.write().unwrap();
+                            let idx = app.plr_list.len();
+                            app.plr_list.push(crate::Player {
+                                username: user.into(),
+                                listidx: idx,
+                                distance: 0.0,
+                                yaw:0.0,
+                                pitch:0.0,
+                                roomhash: None
+                            });
                         }
-                    } else {
-                        let state_for_ui = Arc::clone(&state);
-                        let user_ui = user.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = state_for_ui.read().unwrap().ui.upgrade() {
-                                let players = ui.get_players();
-                                let _ = players.push_row(crate::playerInfo {
-                                    name: user_ui.into(),
-                                    is_speaking: false,
-                                    distance_meters: 0,
-                                });
+                    } 
+                    else if msg_string.starts_with("/leaving"){
+                        let user = msg_string.strip_prefix("/leaving ").unwrap().to_owned();
+                        if owner {
+                            peer_gone(&state, &user).await;
+                        } else {
+                            remove_player(&state, &user);
+                            if user == peer_username { break; }
+                        }
+                    }
+                    println!("Received: {}", msg_string);
+                } else {
+                    let pos: crate::telemetry::PlayerPosition = match serde_json::from_slice(&msg.data) {
+                        Ok(pos) => pos,
+                        Err(err) => {
+                            eprintln!("Failed to deserialize position: {err}");
+                            return;
+                        }
+                    };
+                    {
+                        let mut state = state.write().unwrap();
+
+                        if let Some(self_pos) = state.latest_position.as_ref() {
+                            let dx = self_pos.x - pos.x;
+                            let dy = self_pos.y - pos.y;
+                            let dz = self_pos.z - pos.z;
+
+                            let dst = (dx * dx + dy * dy + dz * dz).sqrt();
+                            for p in state.plr_list.iter_mut() {
+                                if p.username == pos.username {
+                                    p.distance = dst;
+                                    p.yaw = pos.yaw;
+                                    p.pitch = pos.pitch;
+                                    p.roomhash = Some(pos.room_hash);
+                                }
                             }
-                        });
-                        let mut app = state.write().unwrap();
-                        let idx = app.plr_list.len();
-                        app.plr_list.push(crate::Player {
-                            username: user.into(),
-                            listidx: idx,
-                        });
+                        }
+                    }
+                    if owner {
+                        broadcast_bytes(&state, &pos.username, msg.data).await;
                     }
                 }
-                println!("Received: {}", msg_string);
             }
             DataChannelEvent::OnClose => break,
             _ => {}
         }
     }
+    if owner {
+        peer_gone(&state, &peer_username).await;
+    } else {
+        let still_connected = state.read().unwrap().pcs.contains_key(&peer_username);
+        if still_connected {
+            let _ = slint::invoke_from_event_loop(move || {
+                let ui_weak = state.read().unwrap().ui.clone();
+                let _ = ui_weak.upgrade_in_event_loop(|ui| {
+                    ui.invoke_leave_room_clicked();
+                });
+            });
+        }
+    }
 }
+
 
 async fn fetch_creds(username: String) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let response = reqwest::Client::new()
@@ -156,7 +270,6 @@ async fn fetch_creds(username: String) -> Result<serde_json::Value, Box<dyn std:
 
     let creds = serde_json::from_str(&body)
         .map_err(|e| format!("Credential endpoint returned invalid JSON: {e}; body: {body}"))?;
-
     Ok(creds)
 }
 
@@ -191,7 +304,7 @@ async fn make_peer_connection(app_state: SharedAppState,peer_username: String, o
 
     let pc = PeerConnectionBuilder::new()
         .with_configuration(config)
-        .with_handler(Arc::new(IceHandler { app_state, gathering_complete:gflag_clone}))
+        .with_handler(Arc::new(IceHandler { app_state, gathering_complete:gflag_clone, peer:peer_username.clone()}))
         .with_udp_addrs(vec!["0.0.0.0:0"])
         .build()
         .await?;
@@ -204,14 +317,15 @@ async fn make_peer_connection(app_state: SharedAppState,peer_username: String, o
 
         let channel = pc.create_data_channel("data", None).await?;
 
-        state.write().unwrap().dcs.insert(peer_username, Arc::clone(&channel));
+        state.write().unwrap().dcs.insert(peer_username.clone(), Arc::clone(&channel));
+
         
-        tokio::spawn(handle_channel(channel, Arc::clone(&state),true));
+        tokio::spawn(handle_channel(channel, Arc::clone(&state),true,peer_username.clone()));
 
         let offer = pc.create_offer(None).await?;
         pc.set_local_description(offer).await?;
 
-        gathering_flag.notified().await;
+        let _ = tokio::time::timeout(Duration::from_secs(10), gathering_flag.notified()).await;
 
         let offer = pc.local_description().await.ok_or("local description not set")?;
         Ok(serde_json::to_string(&offer)?)
@@ -239,12 +353,36 @@ async fn complete_peer_connection(app_state: SharedAppState, sdp_string: String,
             Arc::clone(&state.temp_gathering_flag)
         };
 
-        gathering_flag.notified().await;
+        let _ = tokio::time::timeout(Duration::from_secs(10), gathering_flag.notified()).await;
         
         let sdp = pc.local_description().await.ok_or("local description not set")?;
         Ok(serde_json::to_string(&sdp)?)
     } else { 
         Ok(String::new())
+    }
+}
+
+async fn next_text(ws: &mut Ws, secs: Option<u64>) -> Result<String, RtcErrors> {
+    let read = async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(t))) => return Ok(t.to_string()),
+                Some(Ok(Message::Close(_))) => return Err(RtcErrors::SignalingFail),
+                Some(Ok(_)) => continue,   // ping/pong/binary, skip
+                _ => return Err(RtcErrors::SignalingFail),
+            }
+        }
+    };
+
+    match secs {
+        Some(s) => match tokio::time::timeout(Duration::from_secs(s), read).await {
+            Ok(result) => result,
+            Err(_) => {
+                println!("next_text timed out after {s}s");
+                Err(RtcErrors::SignalingFail)
+            }
+        },
+        None => read.await,
     }
 }
 
@@ -272,14 +410,7 @@ pub async fn signal(room_code: String, token: Option<String>, state: SharedAppSt
 
     println!("Waiting for connection message...");
 
-    let first = ws
-    .next()
-    .await
-    .ok_or(RtcErrors::SignalingFail)?
-    .map_err(|e| {
-        eprintln!("first websocket frame error: {e}");
-        RtcErrors::SignalingFail
-    })?;
+    let first = next_text(&mut ws, Some(10)).await?;
 
     println!("Connection message: {first}");
 
@@ -291,11 +422,7 @@ pub async fn signal(room_code: String, token: Option<String>, state: SharedAppSt
 
         println!("Waiting for peer to join ...");
 
-        let mut message = tokio::time::timeout(Duration::from_secs(15), ws.next())
-            .await
-            .map_err(|_| RtcErrors::SignalingFail)?
-            .ok_or(RtcErrors::SignalingFail)?
-            .map_err(|_| RtcErrors::SignalingFail)?;
+        let mut message = next_text(&mut ws, None).await?;
 
         println!("Peer join message recved -> {}", message);
 
@@ -308,11 +435,7 @@ pub async fn signal(room_code: String, token: Option<String>, state: SharedAppSt
         
         println!("Waiting for peer username...");
 
-        message = ws
-            .next()
-            .await
-            .ok_or(RtcErrors::SignalingFail)?
-            .map_err(|_| RtcErrors::SignalingFail)?;
+        message = next_text(&mut ws, Some(10)).await?;
 
         let mut body = message.to_string();
 
@@ -342,11 +465,7 @@ pub async fn signal(room_code: String, token: Option<String>, state: SharedAppSt
 
         println!("Waiting for peer RTCIceCandidates ...");
 
-        message = tokio::time::timeout(Duration::from_secs(15), ws.next())
-            .await
-            .map_err(|_| RtcErrors::SignalingFail)?
-            .ok_or(RtcErrors::SignalingFail)?
-            .map_err(|_| RtcErrors::SignalingFail)?;
+        message = next_text(&mut ws, Some(15)).await?;
 
         body = message.to_string();
 
@@ -369,11 +488,7 @@ pub async fn signal(room_code: String, token: Option<String>, state: SharedAppSt
 
         println!("Waiting for owner username ...");
 
-        let mut message = tokio::time::timeout(Duration::from_secs(15), ws.next())
-            .await
-            .map_err(|_| RtcErrors::SignalingFail)?
-            .ok_or(RtcErrors::SignalingFail)?
-            .map_err(|_| RtcErrors::SignalingFail)?;
+        let mut message = next_text(&mut ws, Some(10)).await?;
 
         let mut body = message.to_string();
 
@@ -403,11 +518,7 @@ pub async fn signal(room_code: String, token: Option<String>, state: SharedAppSt
         
         println!("Waiting for owner RTCIceCandidates ...");
 
-        message = tokio::time::timeout(Duration::from_secs(15), ws.next())
-            .await
-            .map_err(|_| RtcErrors::SignalingFail)?
-            .ok_or(RtcErrors::SignalingFail)?
-            .map_err(|_| RtcErrors::SignalingFail)?;
+        message = next_text(&mut ws, Some(15)).await?;
 
         body = message.to_string();
 

@@ -4,16 +4,17 @@ use sha2::{Digest, Sha256};
 use crate::telemetry::{self, PlayerPosition};
 
 pub struct UdpBridge {
+    pub username: String,
     socket: std::net::UdpSocket,
     pub last_pos: Option<PlayerPosition>,
     pub last_updated: std::time::Instant
 }
 
 impl UdpBridge {
-    pub fn new(port: u16) -> Result<Self, std::io::Error> {
+    pub fn new(port: u16,username: String) -> Result<Self, std::io::Error> {
         let socket = std::net::UdpSocket::bind(("127.0.0.1",port))?;
         socket.set_nonblocking(true)?;
-        Ok(Self {socket, last_pos: None, last_updated: std::time::Instant::now()})
+        Ok(Self {socket, last_pos: None, last_updated: std::time::Instant::now(),username})
     }
 
     pub fn read(&mut self) -> Option<telemetry::PlayerPosition> {
@@ -36,6 +37,7 @@ impl UdpBridge {
                 pitch: floats[4],
                 room_hash,
                 room_string,
+                username:self.username.clone(),
             };
             self.last_pos = Some(pos.clone());
             self.last_updated = std::time::Instant::now();

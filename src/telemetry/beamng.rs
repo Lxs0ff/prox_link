@@ -7,7 +7,7 @@ use std::sync::mpsc::Receiver;
 pub fn update_loop(state: SharedAppState, ui_weak: slint::Weak<AppWindow>,stop_rx: Receiver<()>) {
     check_beamng_bridge().ok();
 
-    let mut bridge = match udp::UdpBridge::new(58420) {
+    let mut bridge = match udp::UdpBridge::new(58420,state.read().unwrap().username.clone()) {
         Ok(bridge) => bridge,
         Err(error) => {
             eprintln!("Failed to create UDP bridge: {error}");
@@ -38,9 +38,29 @@ pub fn update_loop(state: SharedAppState, ui_weak: slint::Weak<AppWindow>,stop_r
             });
             */
 
-            let mut state = state.write().unwrap();
-            state.latest_position = Some(position);
-            state.connected = true;
+            {
+                let mut state = state.write().unwrap();
+                state.latest_position = Some(position.clone());
+            }
+
+             let encoded = match serde_json::to_vec(&position) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    eprintln!("Failed to serialize position: {err}");
+                    return;
+                }
+            };
+
+            let payload = bytes::BytesMut::from(encoded.as_slice());
+
+            {
+                let state = state.read().unwrap();
+                if state.hosting {
+                    for (_username, dc) in &state.dcs {
+                        let _ = dc.send(payload.clone());
+                    }
+                }
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
