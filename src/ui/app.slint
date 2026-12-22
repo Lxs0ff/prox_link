@@ -1,4 +1,4 @@
-import { Button, LineEdit, VerticalBox, HorizontalBox, ListView, ComboBox } from "std-widgets.slint";
+import { Button, LineEdit, VerticalBox, HorizontalBox, ListView, ComboBox, CheckBox } from "std-widgets.slint";
 
 
 // 1. Custom struct passed from Rust to UI
@@ -26,7 +26,12 @@ export component AppWindow inherits Window {
     in-out property <string> invite-exp-txt: "";
     in-out property <string> last-page: "m";
     in-out property <[playerInfo]> players: [];
+    in-out property <[string]> input-audio-devices;
+    in-out property <[string]> output-audio-devices;
+    in-out property <string> selected-input: "";
+    in-out property <string> selected-output: "";
     in-out property <string> position_text: "NO POSITION DETECTED";
+
     callback create-room-clicked(string);
     callback join-room-clicked(string, string);
     callback generate-new-invite();
@@ -35,6 +40,11 @@ export component AppWindow inherits Window {
     callback change-selected-game(string);
     callback change-username(string);
     callback copy_room_code();
+    callback update_audio_devices();
+    callback chose_selected_input(string);
+    callback chose_selected_output(string);
+    callback set_muted_player(string,bool);
+    callback set_prox_player(string,bool);
 
     init => {
         root.change-selected-game(root.selected-game);
@@ -120,6 +130,7 @@ export component AppWindow inherits Window {
         Button {
             text: "Settings";
             clicked => {
+                root.update_audio_devices();
                 root.sett-page-vis = true;
                 root.conn-page-vis = false;
                 root.main-page-vis = false;
@@ -182,16 +193,49 @@ export component AppWindow inherits Window {
             text: position_text;
         }
         */
-
         PlayerList := ListView {
-            padding: 12px;
             for plr in root.players : Rectangle {
-                height: 15px;
-                width: parent.width;
-                Text {
-                    x: 0;
-                    text: plr.name + " (" + plr.distance-meters + "m)";
-                    color: plr.is-speaking? #06680b:#680906;
+                background: #202024;
+                border-radius: 6px;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+
+                    Text {
+                        text: plr.name;
+                        font-size: 15px;
+                        color: #f2f4f8;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+
+                    Text {
+                        text: plr.distance_meters + " m";
+                        font-size: 13px;
+                        color: #a1a1aa;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+
+                    CheckBox {
+                        text: "Muted";
+                        toggled => {
+                            root.set_muted_player(plr.name, self.checked)
+                        }
+                    }
+
+                    /*
+                    CheckBox {
+                        text: "Proximity";
+                        checked: true;
+                        toggled => {
+                            root.set_prox_player(plr.name, self.checked)
+                        }
+                    }
+                    */
                 }
             }
         }
@@ -231,7 +275,7 @@ export component AppWindow inherits Window {
         padding: 24px;
         alignment: center;
 
-        visible <=> root.sett-page-vis;
+        visible: false;
 
         Text {
             text: "Settings";        
@@ -272,6 +316,34 @@ export component AppWindow inherits Window {
             font-weight: 700;
             color: #f2f4f8;
             horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Input device";
+        }
+
+        ComboBox {
+            model: root.input-audio-devices;
+            current-value <=> root.selected-input;
+
+            selected(value) => {
+                root.chose_selected_input(value);
+            }
+        }
+
+        Rectangle { height: 1px; background: #808080; }
+
+        Text {
+            text: "Output device";
+        }
+
+        ComboBox {
+            model: root.output-audio-devices;
+            current-value <=> root.selected-output;
+
+            selected(value) => {
+                root.chose_selected_output(value);
+            }
         }
 
         Rectangle { height: 1px; background: #808080; }

@@ -1,9 +1,9 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 use bytes::BytesMut;
 use slint::Model;
 use tokio::sync::Notify;
 use async_trait::async_trait;
-use webrtc::media_stream::MediaStreamTrack;
+use webrtc::{data_channel::RTCDataChannelInit, media_stream::MediaStreamTrack};
 use std::time::Duration;
 use webrtc::{
     data_channel::{DataChannel, DataChannelEvent}, media_stream::track_local::static_sample::TrackLocalStaticSample, peer_connection::{
@@ -12,7 +12,7 @@ use webrtc::{
         RTCPeerConnectionIceEvent, RTCSessionDescription
     }
 };
-use crate::SharedAppState;
+use crate::{SharedAppState, audio};
 
 type Ws = tokio_tungstenite::WebSocketStream<
     tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -46,12 +46,26 @@ impl PeerConnectionEventHandler for IceHandler {
     }
 
     async fn on_data_channel(&self, dc: Arc<dyn DataChannel>) {
+        let label = dc.label().await.unwrap_or_default();
+        match label.as_str() {
+            "data" => {
+                self.app_state.write().unwrap().dcs.insert(self.peer.clone(), dc.clone());
+                tokio::spawn(handle_channel(dc, self.app_state.clone(), false, self.peer.clone()));
+            }
+            "voice" => {
+                self.app_state.write().unwrap().vdcs.insert(self.peer.clone(), dc.clone());
+                tokio::spawn(audio::handle_voice_channel(dc, self.app_state.clone(), false, self.peer.clone()));
+            }
+            other => eprintln!("unknown data channel: {other}"),
+        }
+        /* 
         self.app_state
             .write()
             .unwrap()
             .dcs
             .insert(self.peer.clone(), Arc::clone(&dc));
         tokio::spawn(handle_channel(dc, Arc::clone(&self.app_state),false,self.peer.clone()));
+        */
     }
 
 }
@@ -94,7 +108,7 @@ async fn broadcast(state: &SharedAppState, except: &str, msg: &str) {
     }
 }
 
-async fn broadcast_bytes(state: &SharedAppState, except: &str, msg: BytesMut) {
+pub async fn broadcast_bytes(state: &SharedAppState, except: &str, msg: BytesMut) {
     let dcs: Vec<_> = state.read().unwrap().dcs.iter()
         .filter(|(username, _)| username.as_str() != except)
         .map(|(_, dc)| Arc::clone(dc))
@@ -105,7 +119,7 @@ async fn broadcast_bytes(state: &SharedAppState, except: &str, msg: BytesMut) {
     }
 }
 
-async fn peer_gone(state: &SharedAppState, user: &str) {
+pub async fn peer_gone(state: &SharedAppState, user: &str) {
     let was_known = remove_player(state, user);
     {
         let mut state = state.write().unwrap();
@@ -116,6 +130,22 @@ async fn peer_gone(state: &SharedAppState, user: &str) {
     if was_known {
         broadcast(state, user, &format!("/leaving {user}")).await;
     }
+}
+
+const HEADING_SIGN: f32 = 1.0;
+const HEADING_OFFSET: f32 = 0.0;
+
+fn relative_to(me: &crate::telemetry::PlayerPosition, them: &crate::telemetry::PlayerPosition) -> (f32, f32, f32) {
+    let (mx, my, mu, tx, ty, tu) = (me.x, me.z, me.y, them.x, them.z, them.y);
+    let (dx, dy, du) = (tx - mx, ty - my, tu - mu);
+    let dist = (dx * dx + dy * dy + du * du).sqrt();
+    let flat = (dx * dx + dy * dy).sqrt();
+
+    let (sh, ch) = (HEADING_SIGN * me.yaw + HEADING_OFFSET).sin_cos();
+    let front = dx * sh + dy * ch;
+    let right = dx * ch - dy * sh;
+
+    (dist, right.atan2(front), du.atan2(flat))
 }
 
 async fn handle_channel(dc: Arc<dyn DataChannel>, state: SharedAppState, owner:bool, peer_username: String) {
@@ -171,26 +201,29 @@ async fn handle_channel(dc: Arc<dyn DataChannel>, state: SharedAppState, owner:b
                         } else {
                             let state_for_ui = Arc::clone(&state);
                             let user_ui = user.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ui) = state_for_ui.read().unwrap().ui.upgrade() {
-                                    let players = ui.get_players();
-                                    let _ = players.push_row(crate::playerInfo {
-                                        name: user_ui.into(),
-                                        is_speaking: false,
-                                        distance_meters: 0,
-                                    });
-                                }
-                            });
-                            let mut app = state.write().unwrap();
-                            let idx = app.plr_list.len();
-                            app.plr_list.push(crate::Player {
-                                username: user.into(),
-                                listidx: idx,
-                                distance: 0.0,
-                                yaw:0.0,
-                                pitch:0.0,
-                                roomhash: None
-                            });
+                            if !state.read().unwrap().plr_seen.contains(&user) {
+                                state.write().unwrap().plr_seen.insert(user.clone());
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = state_for_ui.read().unwrap().ui.upgrade() {
+                                        let players = ui.get_players();
+                                        let _ = players.push_row(crate::playerInfo {
+                                            name: user_ui.into(),
+                                            is_speaking: false,
+                                            distance_meters: 0,
+                                        });
+                                    }
+                                });
+                                let mut app = state.write().unwrap();
+                                let idx = app.plr_list.len();
+                                app.plr_list.push(crate::Player {
+                                    username: user.into(),
+                                    listidx: idx,
+                                    distance: 0.0,
+                                    yaw:0.0,
+                                    pitch:0.0,
+                                    roomhash: None
+                                });
+                            }
                         }
                     } 
                     else if msg_string.starts_with("/leaving"){
@@ -201,6 +234,7 @@ async fn handle_channel(dc: Arc<dyn DataChannel>, state: SharedAppState, owner:b
                             remove_player(&state, &user);
                             if user == peer_username { break; }
                         }
+                        state.write().unwrap().plr_seen.remove(&user);
                     }
                     println!("Received: {}", msg_string);
                 } else {
@@ -212,20 +246,19 @@ async fn handle_channel(dc: Arc<dyn DataChannel>, state: SharedAppState, owner:b
                         }
                     };
                     {
-                        let mut state = state.write().unwrap();
-
-                        if let Some(self_pos) = state.latest_position.as_ref() {
-                            let dx = self_pos.x - pos.x;
-                            let dy = self_pos.y - pos.y;
-                            let dz = self_pos.z - pos.z;
-
-                            let dst = (dx * dx + dy * dy + dz * dz).sqrt();
-                            for p in state.plr_list.iter_mut() {
-                                if p.username == pos.username {
-                                    p.distance = dst;
-                                    p.yaw = pos.yaw;
-                                    p.pitch = pos.pitch;
-                                    p.roomhash = Some(pos.room_hash);
+                        let voice = state.read().unwrap().voice.clone();
+                        if let Some(voice) = voice {
+                            let mut dstate = state.write().unwrap();
+                            if let Some(self_pos) = dstate.latest_position.as_ref() {
+                                let (dst, yaw, pitch) = relative_to(&self_pos, &pos);
+                                for p in dstate.plr_list.iter_mut() {
+                                    if p.username == pos.username {
+                                        p.distance = dst;
+                                        p.yaw = yaw;
+                                        p.pitch = pitch;
+                                        p.roomhash = Some(pos.room_hash);
+                                        voice.set_position(&p.username, p.yaw, p.pitch, p.distance);
+                                    }
                                 }
                             }
                         }
@@ -316,11 +349,13 @@ async fn make_peer_connection(app_state: SharedAppState,peer_username: String, o
     if owner {
 
         let channel = pc.create_data_channel("data", None).await?;
+        let voice = pc.create_data_channel("voice", Some( RTCDataChannelInit {ordered: false,max_retransmits: Some(0),..Default::default()})).await?;
 
         state.write().unwrap().dcs.insert(peer_username.clone(), Arc::clone(&channel));
-
+        state.write().unwrap().vdcs.insert(peer_username.clone(), Arc::clone(&voice));
         
         tokio::spawn(handle_channel(channel, Arc::clone(&state),true,peer_username.clone()));
+        tokio::spawn(audio::handle_voice_channel(voice,Arc::clone(&state),true,peer_username.clone()));
 
         let offer = pc.create_offer(None).await?;
         pc.set_local_description(offer).await?;

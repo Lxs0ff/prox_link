@@ -1,5 +1,5 @@
-use futures_util::future::Shared;
-//#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+use directories::ProjectDirs;
 use networking::udp;
 use slint::{ToSharedString, Weak};
 use slint::{ComponentHandle,Model,VecModel};
@@ -8,18 +8,19 @@ use tokio::time::Instant;
 use tokio::sync::Notify;
 use webrtc::data_channel::DataChannel;
 use webrtc::peer_connection::PeerConnection;
-use windows::Win32::Foundation::STATUS_TRANSACTION_INTEGRITY_VIOLATED;
-use windows::Win32::System::Threading::STARTF_PREVENTPINNING;
-
 slint::include_modules!();
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::rc::Rc;
 use std::time::Duration;
 use rand::random;
 use crate::telemetry::PlayerPosition;
 use crate::networking::signaling::{self, signal};
+
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::Path};
 
 pub struct Player {
     pub username: String,
@@ -47,9 +48,25 @@ pub struct AppState {
     pub ice_candidates: Option<Vec<String>>,    
     pub pcs: HashMap<String, Arc<dyn PeerConnection>>,
     pub dcs: HashMap<String, Arc<dyn DataChannel>>,
+    pub vdcs: HashMap<String, Arc<dyn DataChannel>>,
+    pub voice: Option<Arc<audio::Voice>>,
     pub username: String,
     pub temp_gathering_flag: Arc<Notify>,
-    pub ui: Weak<AppWindow>
+    pub ui: Weak<AppWindow>,
+    pub input_audio_device_ids: HashMap<String,cpal::DeviceId>,
+    pub output_audio_device_ids: HashMap<String,cpal::DeviceId>,
+    pub selected_in_id: Option<cpal::DeviceId>,
+    pub selected_out_id: Option<cpal::DeviceId>,
+    pub plr_muted: HashMap<String,bool>,
+    pub plr_prox: HashMap<String,bool>,
+    pub plr_seen: HashSet<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    selected_input: String,
+    selected_output: String,
 }
 
 pub type SharedAppState = Arc<RwLock<AppState>>;
@@ -58,6 +75,37 @@ mod bridgehandler;
 mod networking;
 mod telemetry;
 mod audio;
+
+fn settings_path() -> io::Result<PathBuf> {
+    let project_dirs = ProjectDirs::from("com", "Lxs", "ProxLink")
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Could not determine the user config directory",
+            )
+        })?;
+
+    Ok(project_dirs.config_dir().join("settings.toml"))
+}
+
+fn load_settings() -> Settings {
+    fs::read_to_string(settings_path().unwrap())
+        .ok()
+        .and_then(|text| toml::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_settings(settings: &Settings) -> io::Result<()> {
+    let path = settings_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let text = toml::to_string_pretty(settings)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+
+    fs::write(path, text)
+}
 
 //#[tokio::main]
 fn main()  {
@@ -78,6 +126,10 @@ fn main()  {
     
     let players = Rc::new(VecModel::<playerInfo>::default());
     ui.set_players(players.clone().into());
+
+    let sett = load_settings();
+    let saved_input = sett.selected_input;
+    let saved_output = sett.selected_output;
 
     {
         let mut write = app_state.write().unwrap();
@@ -105,6 +157,185 @@ fn main()  {
     let stop_tx_for_create = Arc::clone(&stop_tx);
     let stop_tx_for_join = Arc::clone(&stop_tx);
     let stop_tx_for_leave = Arc::clone(&stop_tx);
+
+    ui.on_set_muted_player({
+        let state = Arc::clone(&app_state);
+        move |name,muted| {
+            state.write().unwrap().plr_muted.insert(name.to_string(), muted);
+        }
+    });
+
+    ui.on_chose_selected_input({
+        let state = Arc::clone(&app_state);
+        let ui_weak = ui.as_weak();
+
+        move |name| {
+            let selected_name = name.to_string();
+
+            let selected_id = {
+                let state = state.read().unwrap();
+                state.input_audio_device_ids.get(&selected_name).cloned()
+            };
+
+            let Some(selected_id) = selected_id else {
+                eprintln!("Selected input device is no longer available: {selected_name}");
+                return;
+            };
+
+            state.write().unwrap().selected_in_id = Some(selected_id);
+            let ui_weak = ui_weak.clone();
+
+            if let Err(err) = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_selected_input(selected_name.clone().into());
+                    let settings = Settings {
+                        selected_input: selected_name,
+                        selected_output: ui.get_selected_output().to_string(),
+                    };
+                    if let Err(err) = save_settings(&settings) {
+                        eprintln!("Could not save audio settings: {err}");
+                    }
+                }
+            }) {
+                eprintln!("Could not schedule input selection update: {err}");
+            }
+        }
+    });
+
+    ui.on_chose_selected_output({
+        let state = Arc::clone(&app_state);
+        let ui_weak = ui.as_weak();
+
+        move |name| {
+            let selected_name = name.to_string();
+
+            let selected_id = {
+                let state = state.read().unwrap();
+                state.output_audio_device_ids.get(&selected_name).cloned()
+            };
+
+            let Some(selected_id) = selected_id else {
+                eprintln!("Selected output device is no longer available: {selected_name}");
+                return;
+            };
+
+            state.write().unwrap().selected_out_id = Some(selected_id);
+            let ui_weak = ui_weak.clone();
+
+            if let Err(err) = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_selected_output(selected_name.clone().into());
+                    let settings = Settings {
+                        selected_input: ui.get_selected_input().to_string(),
+                        selected_output: selected_name,
+                    };
+                    if let Err(err) = save_settings(&settings) {
+                        eprintln!("Could not save audio settings: {err}");
+                    }
+                }
+            }) {
+                eprintln!("Could not schedule output selection update: {err}");
+            }
+        }
+    });
+
+    ui.on_update_audio_devices({
+        let state = Arc::clone(&app_state);
+        let ui_weak = ui.as_weak();
+        let saved_input = saved_input.clone();
+        let saved_output = saved_output.clone();
+
+        move || {
+            let devices = match audio::audio_device_choices() {
+                Ok(devices) => devices,
+                Err(err) => {
+                    eprintln!("Could not enumerate audio devices: {err}");
+                    return;
+                }
+            };
+
+            let mut in_display_names = Vec::new();
+            let mut out_display_names = Vec::new();
+            let mut input_ids_by_name = HashMap::new();
+            let mut output_ids_by_name = HashMap::new();
+            let mut counts = HashMap::<String, usize>::new();
+
+            for (name, id, inout) in devices {
+                let count = counts.entry(name.clone()).or_insert(0);
+                *count += 1;
+
+                let display_name = if *count == 1 {
+                    name
+                } else {
+                    format!("{name} ({count})")
+                };
+
+                if inout.0 {
+                    in_display_names.push(display_name.clone());
+                    input_ids_by_name.insert(display_name.clone(), id.clone());
+                }
+
+                if inout.1 {
+                    out_display_names.push(display_name.clone());
+                    output_ids_by_name.insert(display_name.clone(), id);
+                }
+            }
+
+            match state.write() {
+                Ok(mut state) => {
+                    state.input_audio_device_ids = input_ids_by_name;
+                    state.output_audio_device_ids = output_ids_by_name;
+                }
+                Err(err) => {
+                    eprintln!("Audio state lock failed: {err}");
+                    return;
+                }
+            }
+
+            let selected_input = if in_display_names.iter().any(|name| name == &saved_input) {
+                saved_input.clone()
+            } else {
+                in_display_names.first().cloned().unwrap_or_default()
+            };
+
+            let selected_output =
+                if out_display_names.iter().any(|name| name == &saved_output) {
+                    saved_output.clone()
+                } else {
+                    out_display_names.first().cloned().unwrap_or_default()
+                };
+
+            let weak = ui_weak.clone();
+
+            if let Err(err) = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    let in_names: Vec<slint::SharedString> =
+                        in_display_names.into_iter().map(Into::into).collect();
+                    let out_names: Vec<slint::SharedString> =
+                        out_display_names.into_iter().map(Into::into).collect();
+
+                    ui.set_input_audio_devices(
+                        slint::ModelRc::new(slint::VecModel::from(in_names)),
+                    );
+                    ui.set_output_audio_devices(
+                        slint::ModelRc::new(slint::VecModel::from(out_names)),
+                    );
+
+                    if !selected_input.is_empty() {
+                        ui.set_selected_input(selected_input.clone().into());
+                        ui.invoke_chose_selected_input(selected_input.into());
+                    }
+
+                    if !selected_output.is_empty() {
+                        ui.set_selected_output(selected_output.clone().into());
+                        ui.invoke_chose_selected_output(selected_output.into());
+                    }
+                }
+            }) {
+                eprintln!("Could not schedule audio-device UI update: {err}");
+            }
+        }
+    });
 
     ui.on_create_room_clicked({
         let handle = runtime.handle().clone();
@@ -157,28 +388,31 @@ fn main()  {
                                             let ui_username = username.clone();
                                             let ui_weak = ui_weak_exp.clone();
                                             
-                                            let _ = slint::invoke_from_event_loop(move || {
-                                                if let Some(ui) = ui_weak.upgrade() {
-                                                    let players = ui.get_players();
-                                                    let _ = players.push_row(playerInfo {
-                                                        name: ui_username.into(),
-                                                        is_speaking: false,
-                                                        distance_meters: 0,
-                                                    });
-                                                }
-                                            });
+                                            if !state.plr_seen.contains(&username) {
+                                                state.plr_seen.insert(username.clone());
+                                                let _ = slint::invoke_from_event_loop(move || {
+                                                    if let Some(ui) = ui_weak.upgrade() {
+                                                        let players = ui.get_players();
+                                                        let _ = players.push_row(playerInfo {
+                                                            name: ui_username.into(),
+                                                            is_speaking: false,
+                                                            distance_meters: 0,
+                                                        });
+                                                    }
+                                                });
 
-                                            let idx = state.plr_list.len();
-                                            state.plr_list.push(
-                                                Player { 
-                                                    username:username,
-                                                    listidx: idx,
-                                                    distance: 0.0,
-                                                    yaw:0.0,
-                                                    pitch:0.0,
-                                                    roomhash: None
-                                                }
-                                            );
+                                                let idx = state.plr_list.len();
+                                                state.plr_list.push(
+                                                    Player { 
+                                                        username:username,
+                                                        listidx: idx,
+                                                        distance: 0.0,
+                                                        yaw:0.0,
+                                                        pitch:0.0,
+                                                        roomhash: None
+                                                    }
+                                                );
+                                            }
                                         }
 
                                         let _ = slint::invoke_from_event_loop(move || {
@@ -297,28 +531,31 @@ fn main()  {
                                             let ui_username = username.clone();
                                             let ui_weak = ui_weak_exp.clone();
                                             
-                                            let _ = slint::invoke_from_event_loop(move || {
-                                                if let Some(ui) = ui_weak.upgrade() {
-                                                    let players = ui.get_players();
-                                                    let _ = players.push_row(playerInfo {
-                                                        name: ui_username.into(),
-                                                        is_speaking: false,
-                                                        distance_meters: 0,
-                                                    });
-                                                }
-                                            });
+                                            if !state.plr_seen.contains(&username) {
+                                                state.plr_seen.insert(username.clone());
+                                                let _ = slint::invoke_from_event_loop(move || {
+                                                    if let Some(ui) = ui_weak.upgrade() {
+                                                        let players = ui.get_players();
+                                                        let _ = players.push_row(playerInfo {
+                                                            name: ui_username.into(),
+                                                            is_speaking: false,
+                                                            distance_meters: 0,
+                                                        });
+                                                    }
+                                                });
 
-                                            let idx = state.plr_list.len();
-                                            state.plr_list.push(
-                                                Player { 
-                                                    username:username,
-                                                    listidx: idx,
-                                                    distance: 0.0,
-                                                    yaw:0.0,
-                                                    pitch:0.0,
-                                                    roomhash: None
-                                                }
-                                            );
+                                                let idx = state.plr_list.len();
+                                                state.plr_list.push(
+                                                    Player { 
+                                                        username:username,
+                                                        listidx: idx,
+                                                        distance: 0.0,
+                                                        yaw:0.0,
+                                                        pitch:0.0,
+                                                        roomhash: None
+                                                    }
+                                                );
+                                            }
                                         }
 
                                         let _ = slint::invoke_from_event_loop(move || {
@@ -450,7 +687,7 @@ fn main()  {
             *stop_tx_for_join.lock().unwrap() = Some(tx);
 
             let state = Arc::clone(&state);
-
+            /*
             {
                 let mut state = state.write().unwrap();
                 state.latest_position = Some(PlayerPosition {
@@ -469,6 +706,7 @@ fn main()  {
                     username:state.username.clone()
                 })
             }
+            */
             let ui_weak = ui_weak.clone();
             let game_name = game.to_string();
 
@@ -480,11 +718,8 @@ fn main()  {
                 let ui_weaker = ui_weak.clone();
                 match signal(code_copy.to_string(),None, Arc::clone(&istate)).await {
                     Ok(username) => {
-
                         println!("Signaling successful");
-                        
                         let state = Arc::clone(&state);
-
                         {
                             let mut state = state.write().unwrap();
                             state.plr_list.clear();
@@ -562,7 +797,7 @@ fn main()  {
 
             players.clear();
 
-            let (pcs, dcs, me) = {
+            let (pcs, dcs, vdcs, me) = {
                 let mut state: std::sync::RwLockWriteGuard<'_, AppState> = state.write().unwrap();
                 //if let Some(t) = state.invite_task.take() { t.abort(); }
                 state.plr_list.clear();
@@ -570,9 +805,13 @@ fn main()  {
                 state.room_code = None;
                 state.token = None;
                 state.hosting = false;
-                (std::mem::take(&mut state.pcs), std::mem::take(&mut state.dcs), state.username.clone())
+                state.plr_muted.clear();
+                state.plr_prox.clear();
+                state.plr_seen.clear();
+                (std::mem::take(&mut state.pcs), std::mem::take(&mut state.dcs), std::mem::take(&mut state.vdcs), state.username.clone())
             };
 
+            audio::stop_voice(state_handle.clone());
             
             handle.spawn(async move {
                 let msg = format!("/leaving {me}");
@@ -580,8 +819,8 @@ fn main()  {
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 for dc in dcs.values() { let _ = dc.close().await; }
                 for pc in pcs.values() { let _ = pc.close().await; }
+                for dc in vdcs.values() { let _ = dc.close().await; }
             });
-            
 
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weaker.upgrade() {
@@ -626,6 +865,7 @@ fn main()  {
             if let Some(ui) = ui_weak_timer.upgrade() {
                 let has_pos = state_ui.read().unwrap().latest_position.is_some();   
                 if has_pos {
+
                     let dists: Vec<(String, i32)> = {
                         let s = state_ui.read().unwrap();
                         s.plr_list.iter().map(|p| (p.username.clone(), p.distance as i32)).collect()
@@ -656,7 +896,9 @@ fn main()  {
         },
     );
     
+    ui.invoke_update_audio_devices();
     ui.run().expect("Slint event loop error");
+    ui.invoke_leave_room_clicked();
 
     if let Some(tx) = stop_tx.lock().unwrap().take() {
         let _ = tx.send(());

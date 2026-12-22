@@ -28,6 +28,12 @@ clipboard-win = "5.5.0"
 rustls = { version = "0.23", features = ["ring"] }
 serde = "1.0.230"
 bytes = "1.12.2"
+anyhow = "1.0.105"
+ringbuf = "0.6.0"
+opus = "0.4.0"
+toml = "1.2.3"
+directories = "6.0.0"
+hrtf = "0.10.0"
 
 [build-dependencies]
 slint-build = "1.18.1"

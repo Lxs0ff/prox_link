@@ -17,6 +17,8 @@ pub fn update_loop(state: SharedAppState, ui_weak: slint::Weak<AppWindow>,stop_r
 
     println!("BeamNG Bridge established!");
 
+    let handle = tokio::runtime::Handle::current();
+
     loop {
         
         if stop_rx.try_recv().is_ok() {
@@ -53,16 +55,16 @@ pub fn update_loop(state: SharedAppState, ui_weak: slint::Weak<AppWindow>,stop_r
 
             let payload = bytes::BytesMut::from(encoded.as_slice());
 
-            {
-                let state = state.read().unwrap();
-                if state.hosting {
-                    for (_username, dc) in &state.dcs {
-                        let _ = dc.send(payload.clone());
-                    }
+            let dcs: Vec<_> = state.read().unwrap().dcs.values().cloned().collect();
+
+            handle.spawn(async move {
+                for dc in dcs {
+                    let _ = dc.send(payload.clone()).await;
                 }
-            }
+            });
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     println!("Bridge exited")
+
 }
