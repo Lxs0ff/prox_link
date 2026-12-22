@@ -12,7 +12,7 @@ slint::include_modules!();
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::rc::Rc;
 use std::time::Duration;
 use rand::random;
@@ -49,7 +49,7 @@ pub struct AppState {
     pub pcs: HashMap<String, Arc<dyn PeerConnection>>,
     pub dcs: HashMap<String, Arc<dyn DataChannel>>,
     pub vdcs: HashMap<String, Arc<dyn DataChannel>>,
-    pub voice: Option<Arc<audio::Voice>>,
+    pub voice: Option<Arc<Mutex<audio::Voice>>>,
     pub username: String,
     pub temp_gathering_flag: Arc<Notify>,
     pub ui: Weak<AppWindow>,
@@ -60,6 +60,7 @@ pub struct AppState {
     pub plr_muted: HashMap<String,bool>,
     pub plr_prox: HashMap<String,bool>,
     pub plr_seen: HashSet<String>,
+    pub max_dst: f32,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -141,6 +142,7 @@ fn main()  {
             write.token = None;
             write.invite_exp = None;
             write.ice_candidates = None;
+            write.max_dst = 250.0;
     }
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -162,6 +164,26 @@ fn main()  {
         let state = Arc::clone(&app_state);
         move |name,muted| {
             state.write().unwrap().plr_muted.insert(name.to_string(), muted);
+        }
+    });
+
+    ui.on_set_max_dist({
+        let state = Arc::clone(&app_state);
+        move |value| {
+            state.write().unwrap().max_dst = value;
+            if let Some(voice) = state.read().unwrap().voice.clone() {
+                voice.lock().unwrap().set_max_dst(value);
+            }
+        }
+    });
+
+    ui.on_reload_voice({
+        let state = Arc::clone(&app_state);
+        move || {
+            if let Some(voice) = state.read().unwrap().voice.clone() {
+                audio::stop_voice(state.clone());
+                audio::start_voice(state.clone());
+            }
         }
     });
 

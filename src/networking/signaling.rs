@@ -257,7 +257,7 @@ async fn handle_channel(dc: Arc<dyn DataChannel>, state: SharedAppState, owner:b
                                         p.yaw = yaw;
                                         p.pitch = pitch;
                                         p.roomhash = Some(pos.room_hash);
-                                        voice.set_position(&p.username, p.yaw, p.pitch, p.distance);
+                                        voice.lock().unwrap().set_position(&p.username, p.yaw, p.pitch, p.distance);
                                     }
                                 }
                             }

@@ -14,7 +14,6 @@ use hrtf::{HrirSphere, HrtfContext, HrtfProcessor, Vec3};
 
 const HRTF_STEPS: usize = 8;
 const HRTF_BLOCK: usize = 120;
-const MAX_DIST: f32 = 100.0;
 const RATE: u32 = 48_000;
 
 struct Speaker {
@@ -42,6 +41,7 @@ pub struct Voice {
     new_tx: mpsc::Sender<Incoming>,
     speakers: Mutex<HashMap<String, Speaker>>,
     hrtf: Mutex<HrtfProcessor>,
+    pub max_dst: f32,
 }
 
 fn pick_cfg(ranges: impl Iterator<Item = cpal::SupportedStreamConfigRange>,default: cpal::SupportedStreamConfig) -> cpal::StreamConfig {
@@ -106,12 +106,12 @@ pub fn audio_device_choices() -> Result<Vec<(String, cpal::DeviceId,(bool,bool))
 
 impl Voice {
 
-    fn make() -> (Voice, mpsc::Receiver<()>, mpsc::Receiver<Incoming>) {
+    fn make(max_dst: f32) -> (Voice, mpsc::Receiver<()>, mpsc::Receiver<Incoming>) {
         let (stop, stop_rx) = mpsc::channel();
         let (new_tx, new_rx) = mpsc::channel();
         let sphere = HrirSphere::new(&include_bytes!("IRC_1002_C.bin")[..], RATE).unwrap();
         let hrtf = Mutex::new(HrtfProcessor::new(sphere, 960));
-        let v = Voice { stop, new_tx, speakers: Mutex::new(HashMap::new()), hrtf };
+        let v = Voice { stop, new_tx, speakers: Mutex::new(HashMap::new()), hrtf, max_dst};
         (v, stop_rx, new_rx)
     }
  
@@ -168,7 +168,7 @@ impl Voice {
             let (sy, cy) = yaw.sin_cos();
             let (sx, cx) = pitch.sin_cos();
             sp.target_dir = [sy * cx, sx, cy * cx];
-            sp.target_gain = (1.0 - distance / MAX_DIST).clamp(0.0, 1.0).powi(2);
+            sp.target_gain = (1.0 - distance / self.max_dst).clamp(0.0, 1.0).powi(2);
         }
     }
  
@@ -176,6 +176,10 @@ impl Voice {
         if let Some(sp) = self.speakers.lock().unwrap().get(name) {
             sp.volume.store(volume.to_bits(), Relaxed);
         }
+    }
+
+    pub fn set_max_dst(&mut self, dst:f32) {
+        self.max_dst = dst;
     }
  
     pub fn remove(&self, name: &str) {
@@ -197,16 +201,17 @@ fn split_name(d: &[u8]) -> Option<(&str, &[u8])> {
     if d.len() < 1 + n { return None; }
     Some((std::str::from_utf8(&d[1..1 + n]).ok()?, &d[1 + n..]))
 }
+
 pub fn start_voice(state: SharedAppState) {
     // create the voice object and stop tx/rx channels for stopping the mic and speaker output
 
-    let (voice, stop_rx, new_rx) = Voice::make();
+    let (voice, stop_rx, new_rx) = Voice::make(state.read().unwrap().max_dst.clone());
 
     {
         // call the lock so onOpen can't be run two times, without a shutdown first
         let mut st = state.write().unwrap();
         if st.voice.is_some() { return; }
-        st.voice = Some(Arc::new(voice));
+        st.voice = Some(Arc::new(voice.into()));
     }
 
     let rt = tokio::runtime::Handle::current();
@@ -348,7 +353,7 @@ pub fn start_voice(state: SharedAppState) {
 pub fn stop_voice(state: SharedAppState) {
     // call the stop tx for the voice object loops
     if let Some(v) = state.write().unwrap().voice.take() {
-        let _ = v.stop.send(());
+        let _ = v.lock().unwrap().stop.send(());
     }
 }
 
@@ -366,7 +371,7 @@ pub async fn handle_voice_channel(dc: Arc<dyn DataChannel>, state: SharedAppStat
                     // play audio on the hosts side
 
                     if !plr_muted {
-                        voice.play(&peer_username, &msg.data);
+                        voice.lock().unwrap().play(&peer_username, &msg.data);
                     }
 
                     // make audio packet for peers
@@ -384,7 +389,7 @@ pub async fn handle_voice_channel(dc: Arc<dyn DataChannel>, state: SharedAppStat
                 } else if let Some((name, opus)) = split_name(&msg.data) {
                     // play the audio on peer side
                     if !plr_muted {
-                        voice.play(name, opus);
+                        voice.lock().unwrap().play(name, opus);
                     }
                 }
             }
@@ -398,7 +403,7 @@ pub async fn handle_voice_channel(dc: Arc<dyn DataChannel>, state: SharedAppStat
     let nobody_left = {
         let mut st = state.write().unwrap();
         st.vdcs.remove(&peer_username);
-        if let Some(v) = &st.voice { v.remove(&peer_username); }
+        if let Some(v) = &st.voice { v.lock().unwrap().remove(&peer_username); }
         st.vdcs.is_empty()
     };
 

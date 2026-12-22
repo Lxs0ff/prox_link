@@ -1,4 +1,4 @@
-import { Button, LineEdit, VerticalBox, HorizontalBox, ListView, ComboBox, CheckBox } from "std-widgets.slint";
+import { Button, LineEdit, VerticalBox, HorizontalBox, ListView, ComboBox, CheckBox, Slider } from "std-widgets.slint";
 
 
 // 1. Custom struct passed from Rust to UI
@@ -30,6 +30,7 @@ export component AppWindow inherits Window {
     in-out property <[string]> output-audio-devices;
     in-out property <string> selected-input: "";
     in-out property <string> selected-output: "";
+    in-out property <float> max-dist: 250.0;
     in-out property <string> position_text: "NO POSITION DETECTED";
 
     callback create-room-clicked(string);
@@ -45,6 +46,8 @@ export component AppWindow inherits Window {
     callback chose_selected_output(string);
     callback set_muted_player(string,bool);
     callback set_prox_player(string,bool);
+    callback set_max_dist(float);
+    callback reload_voice();
 
     init => {
         root.change-selected-game(root.selected-game);
@@ -347,6 +350,36 @@ export component AppWindow inherits Window {
         }
 
         Rectangle { height: 1px; background: #808080; }
+
+        mx-dst-text := Text {
+            text: "Max hearing distance - " + root.max-dist;
+        }
+
+        Slider {
+            maximum: 500;
+            minimum: 1;
+            value: root.max-dist;
+            changed(value) => {
+                root.max-dist = value;
+                root.set_max_dist(value);
+                mx-dst-text.text = "Max hearing distance - " + root.max-dist;
+            }
+
+        }
+        Rectangle { height: 1px; background: #808080; }
+
+        if root.last-page == "c": Text {
+            text: "Reload Voice - Click after changing Input/Output device";
+        }
+        
+        if root.last-page == "c": Button {
+            text: "Reload Voice";
+            clicked => {
+                root.reload_voice();
+            }
+        }
+
+        if root.last-page == "c": Rectangle { height: 1px; background: #808080; }
 
         Button {
             text: "Back";
