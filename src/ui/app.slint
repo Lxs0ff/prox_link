@@ -1,4 +1,4 @@
-import { Button, LineEdit, VerticalBox, HorizontalBox, ListView, ComboBox, CheckBox, Slider } from "std-widgets.slint";
+import { Button, LineEdit, VerticalBox, HorizontalBox, ListView, ComboBox, CheckBox, Slider, ScrollView } from "std-widgets.slint";
 
 
 // 1. Custom struct passed from Rust to UI
@@ -315,71 +315,79 @@ export component AppWindow inherits Window {
 
         Text {
             text: "Settings";        
-            font-size: 75px;
+            font-size: 60px;
             font-weight: 700;
             color: #f2f4f8;
             horizontal-alignment: center;
         }
 
-        Text {
-            text: "Input device";
-        }
+        ScrollView {
+            width: 100%;
+            height: 70%; 
+            VerticalLayout {
+                spacing: 18px;
+                
+                Text {
+                    text: "Input device";
+                }
 
-        ComboBox {
-            model: root.input-audio-devices;
-            current-value <=> root.selected-input;
+                ComboBox {
+                    model: root.input-audio-devices;
+                    current-value <=> root.selected-input;
 
-            selected(value) => {
-                root.chose_selected_input(value);
+                    selected(value) => {
+                        root.chose_selected_input(value);
+                    }
+                }
+
+                Rectangle { height: 1px; background: #808080; }
+
+                Text {
+                    text: "Output device";
+                }
+
+                ComboBox {
+                    model: root.output-audio-devices;
+                    current-value <=> root.selected-output;
+
+                    selected(value) => {
+                        root.chose_selected_output(value);
+                    }
+                }
+
+                Rectangle { height: 1px; background: #808080; }
+
+                mx-dst-text := Text {
+                    text: "Max hearing distance - " + root.max-dist;
+                }
+
+                Slider {
+                    maximum: 500;
+                    minimum: 1;
+                    value: root.max-dist;
+                    changed(value) => {
+                        root.max-dist = value;
+                        root.set_max_dist(value);
+                        mx-dst-text.text = "Max hearing distance - " + root.max-dist;
+                    }
+
+                }
+                Rectangle { height: 1px; background: #808080; }
+
+                if root.last-page == "c": Text {
+                    text: "Reload Voice - Click after changing Input/Output device";
+                }
+
+                if root.last-page == "c": Button {
+                    text: "Reload Voice";
+                    clicked => {
+                        root.reload_voice();
+                    }
+                }
+
+                if root.last-page == "c": Rectangle { height: 1px; background: #808080; }
             }
         }
-
-        Rectangle { height: 1px; background: #808080; }
-
-        Text {
-            text: "Output device";
-        }
-
-        ComboBox {
-            model: root.output-audio-devices;
-            current-value <=> root.selected-output;
-
-            selected(value) => {
-                root.chose_selected_output(value);
-            }
-        }
-
-        Rectangle { height: 1px; background: #808080; }
-
-        mx-dst-text := Text {
-            text: "Max hearing distance - " + root.max-dist;
-        }
-
-        Slider {
-            maximum: 500;
-            minimum: 1;
-            value: root.max-dist;
-            changed(value) => {
-                root.max-dist = value;
-                root.set_max_dist(value);
-                mx-dst-text.text = "Max hearing distance - " + root.max-dist;
-            }
-
-        }
-        Rectangle { height: 1px; background: #808080; }
-
-        if root.last-page == "c": Text {
-            text: "Reload Voice - Click after changing Input/Output device";
-        }
-        
-        if root.last-page == "c": Button {
-            text: "Reload Voice";
-            clicked => {
-                root.reload_voice();
-            }
-        }
-
-        if root.last-page == "c": Rectangle { height: 1px; background: #808080; }
 
         Button {
             text: "Back";
