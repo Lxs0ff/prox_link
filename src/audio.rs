@@ -366,12 +366,18 @@ pub async fn handle_voice_channel(dc: Arc<dyn DataChannel>, state: SharedAppStat
 
                 let voice = state.read().unwrap().voice.clone();
                 let Some(voice) = voice else { continue };
-                let plr_muted = state.read().unwrap().plr_muted.get(&peer_username).copied().unwrap_or(false);
+
                 if owner {
                     // play audio on the hosts side
-
-                    if !plr_muted {
-                        voice.lock().unwrap().play(&peer_username, &msg.data);
+                    let (muted, gain) = {
+                        let st = state.read().unwrap();
+                        (st.plr_muted.get(&peer_username).copied().unwrap_or(false),
+                        st.plr_gain.get(&peer_username).copied().unwrap_or(1.0))
+                    };
+                    if !muted {
+                        let v = voice.lock().unwrap();
+                        v.play(&peer_username, &msg.data);
+                        v.set_volume(&peer_username, gain);
                     }
 
                     // make audio packet for peers
@@ -388,8 +394,15 @@ pub async fn handle_voice_channel(dc: Arc<dyn DataChannel>, state: SharedAppStat
 
                 } else if let Some((name, opus)) = split_name(&msg.data) {
                     // play the audio on peer side
-                    if !plr_muted {
-                        voice.lock().unwrap().play(name, opus);
+                    let (muted, gain) = {
+                        let st = state.read().unwrap();
+                        (st.plr_muted.get(name).copied().unwrap_or(false),
+                        st.plr_gain.get(name).copied().unwrap_or(1.0))
+                    };
+                    if !muted {
+                        let v = voice.lock().unwrap();
+                        v.play(name, opus);
+                        v.set_volume(name, gain);
                     }
                 }
             }

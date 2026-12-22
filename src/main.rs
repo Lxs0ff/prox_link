@@ -60,6 +60,7 @@ pub struct AppState {
     pub plr_muted: HashMap<String,bool>,
     pub plr_prox: HashMap<String,bool>,
     pub plr_seen: HashSet<String>,
+    pub plr_gain: HashMap<String, f32>,
     pub max_dst: f32,
 }
 
@@ -167,6 +168,13 @@ fn main()  {
         }
     });
 
+    ui.on_set_player_gain({
+        let state = Arc::clone(&app_state);
+        move |name, gain| {
+            state.write().unwrap().plr_gain.insert(name.to_string(), gain);
+        }
+    });
+
     ui.on_set_max_dist({
         let state = Arc::clone(&app_state);
         move |value| {
@@ -178,14 +186,21 @@ fn main()  {
     });
 
     ui.on_reload_voice({
-        let state = Arc::clone(&app_state);
-        move || {
-            if let Some(voice) = state.read().unwrap().voice.clone() {
-                audio::stop_voice(state.clone());
-                audio::start_voice(state.clone());
-            }
-        }
-    });
+    let state = Arc::clone(&app_state);
+    let handle = runtime.handle().clone();
+    move || {
+        let in_room = !state.read().unwrap().vdcs.is_empty();
+        if !in_room { return; }
+
+        audio::stop_voice(state.clone());
+
+        let state = state.clone();
+        handle.spawn_blocking(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            audio::start_voice(state);
+        });
+    }
+});
 
     ui.on_chose_selected_input({
         let state = Arc::clone(&app_state);
@@ -830,6 +845,7 @@ fn main()  {
                 state.plr_muted.clear();
                 state.plr_prox.clear();
                 state.plr_seen.clear();
+                state.plr_gain.clear();
                 (std::mem::take(&mut state.pcs), std::mem::take(&mut state.dcs), std::mem::take(&mut state.vdcs), state.username.clone())
             };
 

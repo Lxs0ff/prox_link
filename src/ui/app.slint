@@ -46,6 +46,7 @@ export component AppWindow inherits Window {
     callback chose_selected_output(string);
     callback set_muted_player(string,bool);
     callback set_prox_player(string,bool);
+    callback set_player_gain(string,float);
     callback set_max_dist(float);
     callback reload_voice();
 
@@ -221,6 +222,15 @@ export component AppWindow inherits Window {
                         color: #a1a1aa;
                         horizontal-alignment: left;
                         vertical-alignment: center;
+                    }
+
+                    Slider {
+                        minimum: 0;
+                        maximum: 2;
+                        value: 1;
+                        changed(value) => { 
+                            root.set-player-gain(plr.name, value); 
+                        }
                     }
 
                     CheckBox {
