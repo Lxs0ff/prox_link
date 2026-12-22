@@ -330,6 +330,7 @@ export component AppWindow inherits Window {
                 spacing: 18px;
 
                 Text {
+                    font-size: 20px;
                     text: "Input device";
                 }
 
@@ -345,6 +346,7 @@ export component AppWindow inherits Window {
                 Rectangle { height: 1px; background: #808080; }
 
                 Text {
+                    font-size: 20px;
                     text: "Output device";
                 }
 
@@ -360,6 +362,7 @@ export component AppWindow inherits Window {
                 Rectangle { height: 1px; background: #808080; }
 
                 mx-dst-text := Text {
+                    font-size: 20px;
                     text: "Max hearing distance - " + root.max-dist;
                 }
 
@@ -377,6 +380,7 @@ export component AppWindow inherits Window {
                 Rectangle { height: 1px; background: #808080; }
 
                 if root.last-page == "c": Text {
+                    font-size: 20px;
                     text: "Reload Voice - Click after changing Input/Output device";
                 }
 
